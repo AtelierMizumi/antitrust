@@ -1,0 +1,22 @@
+{
+  "name": "@antitrust/content",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Game content: boards, card decks and default modes. Data only, no logic.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
