@@ -1,0 +1,31 @@
+{
+  "name": "@antitrust/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Antitrust game client (static SPA, deployed on Cloudflare).",
+  "scripts": {
+    "dev": "vite",
+    "test": "vitest run --passWithNoTests",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@antitrust/bots": "workspace:*",
+    "@antitrust/content": "workspace:*",
+    "@antitrust/engine": "workspace:*",
+    "@fontsource-variable/plus-jakarta-sans": "^6.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

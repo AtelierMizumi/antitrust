@@ -1,0 +1,127 @@
+@import "tailwindcss";
+
+/* Design tokens: "felt green + gold on dark" gaming/strategy palette. */
+@theme {
+  --color-ink: #0f172a;
+  --color-ink-deep: #0a0f1e;
+  --color-surface: #192134;
+  --color-raised: #1f2a41;
+  --color-line: #2a3550;
+  --color-felt: #15803d;
+  --color-felt-bright: #22a452;
+  --color-gold: #d97706;
+  --color-gold-bright: #f59e0b;
+  --color-cash: #4ade80;
+  --color-debt: #f87171;
+  --color-muted: #94a3b8;
+  --font-sans: "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-ink font-sans text-slate-100 antialiased;
+  }
+
+  /* Money always uses tabular figures so balances do not jitter. */
+  .tnum {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* --- Motion: CSS only, no animation library. --- */
+
+/* Dice tumble when a roll lands. */
+@keyframes dice-roll {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  40% {
+    transform: rotate(160deg) scale(1.12);
+  }
+  70% {
+    transform: rotate(300deg) scale(0.96);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+.dice-rolling {
+  animation: dice-roll 0.55s cubic-bezier(0.3, 0.6, 0.3, 1) both;
+}
+
+/* Modal spring: overshoot easing, no JS. */
+@keyframes pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(8px);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.02) translateY(0);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.pop-in {
+  animation: pop-in 0.28s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@keyframes fade-up {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.fade-up {
+  animation: fade-up 0.22s ease-out both;
+}
+
+/* Card flip reveal for drawn event cards. */
+@keyframes card-flip {
+  0% {
+    transform: rotateY(90deg) scale(0.9);
+    opacity: 0;
+  }
+  100% {
+    transform: rotateY(0deg) scale(1);
+    opacity: 1;
+  }
+}
+.card-flip {
+  animation: card-flip 0.32s cubic-bezier(0.34, 1.4, 0.64, 1) both;
+  transform-origin: center;
+}
+
+/* Soft pulse on the seat whose turn it is. */
+@keyframes turn-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px rgb(245 158 11 / 0.7);
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgb(245 158 11 / 0.25);
+  }
+}
+.turn-pulse {
+  animation: turn-pulse 1.6s ease-in-out infinite;
+}
+
+/* Mortgage overlay stripes on board tiles. */
+.mortgaged-overlay {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 6px,
+    rgb(248 113 113 / 0.22) 6px 9px
+  );
+}
