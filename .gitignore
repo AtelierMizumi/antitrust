@@ -1,0 +1,23 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+coverage/
+
+# tooling caches
+.turbo/
+.wrangler/
+.vite/
+
+# local environment
+.env
+.env.*
+!.env.example
+*.local
+
+# agent / design tooling scratch
+.taste-skill/
+
+# os
+.DS_Store
