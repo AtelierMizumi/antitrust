@@ -1,0 +1,67 @@
+import {
+  decodeMessage,
+  encodeMessage,
+  type Message,
+  makeMessage,
+  type SignalData,
+} from './protocol'
+
+/** Minimal WebSocket-shaped interface so signaling is easy to mock in tests. */
+export interface SocketLike {
+  send(data: string): void
+  close(): void
+  onMessage(handler: (data: string) => void): void
+  onClose(handler: () => void): void
+}
+
+export interface SignalingClientOptions {
+  onMessage: (message: Message) => void
+  onClose?: () => void
+  onError?: (error: unknown) => void
+}
+
+export class SignalingClient {
+  constructor(
+    private readonly socket: SocketLike,
+    private readonly options: SignalingClientOptions,
+  ) {
+    this.socket.onMessage((raw) => {
+      try {
+        this.options.onMessage(decodeMessage(raw))
+      } catch (err) {
+        this.options.onError?.(err)
+      }
+    })
+    this.socket.onClose(() => {
+      this.options.onClose?.()
+    })
+  }
+
+  send(message: Message): void {
+    this.socket.send(encodeMessage(message))
+  }
+
+  createRoom(name: string, peerId: string): void {
+    this.send(makeMessage('room:create', { name, peerId }))
+  }
+
+  joinRoom(name: string, peerId: string): void {
+    this.send(makeMessage('room:join', { name, peerId }))
+  }
+
+  leaveRoom(): void {
+    this.send(makeMessage('room:leave', {}))
+  }
+
+  kickPeer(peerId: string): void {
+    this.send(makeMessage('room:kick', { peerId }))
+  }
+
+  sendSignal(to: string, data: SignalData): void {
+    this.send(makeMessage('signal', { to, data }))
+  }
+
+  close(): void {
+    this.socket.close()
+  }
+}

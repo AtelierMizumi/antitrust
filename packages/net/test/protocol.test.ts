@@ -1,0 +1,97 @@
+import { classicBoard, classicDecks, classicMode } from '@antitrust/content'
+import { createGame, hashState } from '@antitrust/engine'
+import { describe, expect, it } from 'vitest'
+import {
+  decodeMessage,
+  encodeMessage,
+  iceCandidateSignal,
+  makeMessage,
+  PROTOCOL_VERSION,
+  ProtocolError,
+  safeParseMessage,
+  sdpAnswerSignal,
+  sdpOfferSignal,
+} from '../src/protocol'
+
+describe('protocol envelopes', () => {
+  it('round-trips every message type through encode/decode', () => {
+    const init = createGame({
+      modeId: classicMode.id,
+      board: classicBoard,
+      decks: classicDecks,
+      settings: classicMode.settings,
+      players: [
+        { id: 0, name: 'Host' },
+        { id: 1, name: 'Guest' },
+      ],
+      seed: 42,
+    })
+
+    const seats = [
+      { peerId: 'peer_host_1', name: 'Host', isHost: true, isBot: false, playerId: 0 },
+      { peerId: 'peer_guest_2', name: 'Guest', isHost: false, isBot: false, playerId: 1 },
+    ]
+
+    const samples = [
+      makeMessage('room:create', { name: 'Host', peerId: 'peer_host_1' }),
+      makeMessage('room:join', { name: 'Guest', peerId: 'peer_guest_2' }),
+      makeMessage('room:leave', {}),
+      makeMessage('room:kick', { peerId: 'peer_guest_2' }),
+      makeMessage('room:joined', { peerId: 'peer_guest_2', isHost: false }),
+      makeMessage('roster', { seats }),
+      makeMessage('signal', { to: 'peer_guest_2', data: sdpOfferSignal('v=0\r\n') }),
+      makeMessage('signal', { from: 'peer_guest_2', data: sdpAnswerSignal('v=0\r\n') }),
+      makeMessage('signal', {
+        from: 'peer_host_1',
+        data: iceCandidateSignal('candidate:1', '0', 0),
+      }),
+      makeMessage('chat', { from: 'Host', text: 'hi', ts: 12345 }),
+      makeMessage('snapshot', {
+        seats,
+        state: init.game.state,
+        board: classicBoard,
+        decks: classicDecks,
+        hash: hashState(init.game.state),
+        boardId: classicBoard.id,
+        modeId: classicMode.id,
+      }),
+      makeMessage('command', { clientSeq: 1, command: { type: 'roll', player: 0 } }),
+      makeMessage('commandAccepted', {
+        seq: 1,
+        hash: hashState(init.game.state),
+        events: init.events,
+        playerId: 0,
+        command: { type: 'roll', player: 0 },
+      }),
+      makeMessage('hashCheck', { seq: 1 }),
+      makeMessage('hashReport', { seq: 1, hash: '0123456789abcdef', lastSeq: 1 }),
+      makeMessage('hostMigration', { newHostPeerId: 'peer_guest_2' }),
+      makeMessage('ping', { ts: 10 }),
+      makeMessage('pong', { ts: 10 }),
+      makeMessage('error', { code: 'bad_cmd', message: 'nope', fatal: false }),
+    ]
+
+    for (const msg of samples) {
+      const encoded = encodeMessage(msg)
+      const decoded = decodeMessage(encoded)
+      expect(decoded).toEqual(msg)
+      const safe = safeParseMessage(JSON.parse(encoded))
+      expect(safe.ok).toBe(true)
+    }
+  })
+
+  it('rejects wrong protocol version or invalid payloads with ProtocolError', () => {
+    expect(() =>
+      decodeMessage(JSON.stringify({ v: PROTOCOL_VERSION + 1, type: 'ping', payload: { ts: 1 } })),
+    ).toThrow(ProtocolError)
+    const bad = safeParseMessage({
+      v: PROTOCOL_VERSION,
+      type: 'command',
+      payload: { clientSeq: -1 },
+    })
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) {
+      expect(bad.error).toBeInstanceOf(ProtocolError)
+    }
+  })
+})

@@ -1,0 +1,23 @@
+{
+  "name": "@antitrust/bots",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Bot players: fill empty seats, take over disconnected players, and power balance simulations.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts",
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@antitrust/content": "workspace:*",
+    "@antitrust/engine": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

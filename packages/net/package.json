@@ -1,0 +1,24 @@
+{
+  "name": "@antitrust/net",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Peer-to-peer transport: signaling client, WebRTC star topology and host/peer game sessions.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@antitrust/content": "workspace:*",
+    "@antitrust/engine": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
