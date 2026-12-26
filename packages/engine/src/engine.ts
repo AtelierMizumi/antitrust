@@ -446,6 +446,23 @@ function finishTurnStep(
   }
 }
 
+function finishLandingOutcome(
+  state: GameState,
+  events: GameEvent[],
+  playerId: PlayerId,
+  outcome: 'pending' | 'jailed' | 'bankrupt' | 'continue',
+  grantExtraRoll: boolean,
+): void {
+  if (outcome === 'continue') {
+    finishTurnStep(state, events, playerId, grantExtraRoll)
+  } else if (outcome === 'jailed') {
+    events.push({ type: 'turnEnded', player: playerId })
+    advanceTurn(state, events)
+  } else if (outcome === 'bankrupt' && state.winner === null) {
+    advanceTurn(state, events)
+  }
+}
+
 function sendToJail(
   board: Board,
   state: GameState,
@@ -1013,12 +1030,7 @@ export function apply(game: Game, command: Command): Step {
           events.push({ type: 'jailReleased', player: command.player, reason: 'doubles' })
           moveForward(board, state, events, command.player, sum, true)
           const outcome = resolveLanding(board, decks, state, events, command.player, sum, false)
-          if (outcome === 'continue') {
-            finishTurnStep(state, events, command.player, false)
-          } else if (outcome === 'jailed') {
-            events.push({ type: 'turnEnded', player: command.player })
-            advanceTurn(state, events)
-          }
+          finishLandingOutcome(state, events, command.player, outcome, false)
         } else {
           player.jailAttempts += 1
           if (player.jailAttempts >= 3) {
@@ -1050,15 +1062,12 @@ export function apply(game: Game, command: Command): Step {
                 sum,
                 false,
               )
-              if (outcome === 'continue') {
-                finishTurnStep(state, events, command.player, false)
-              } else if (outcome === 'jailed') {
-                events.push({ type: 'turnEnded', player: command.player })
-                advanceTurn(state, events)
-              }
+              finishLandingOutcome(state, events, command.player, outcome, false)
             } else if (fineResult === 'debt') {
               // Debt interrupted the forced move; store it to execute after payDebt.
               state.resume = { player: command.player, moveBy: sum }
+            } else if (fineResult === 'bankrupt' && state.winner === null) {
+              advanceTurn(state, events)
             }
           } else {
             state.pending = [{ id: nextPendingId(state), kind: 'manage', player: command.player }]
@@ -1082,12 +1091,7 @@ export function apply(game: Game, command: Command): Step {
 
       moveForward(board, state, events, command.player, sum, true)
       const outcome = resolveLanding(board, decks, state, events, command.player, sum, doubles)
-      if (outcome === 'continue') {
-        finishTurnStep(state, events, command.player, doubles)
-      } else if (outcome === 'jailed') {
-        events.push({ type: 'turnEnded', player: command.player })
-        advanceTurn(state, events)
-      }
+      finishLandingOutcome(state, events, command.player, outcome, doubles)
       break
     }
 
@@ -1349,12 +1353,7 @@ export function apply(game: Game, command: Command): Step {
         events.push({ type: 'jailReleased', player: command.player, reason: 'served' })
         moveForward(board, state, events, command.player, moveBy, true)
         const outcome = resolveLanding(board, decks, state, events, command.player, moveBy, false)
-        if (outcome === 'continue') {
-          finishTurnStep(state, events, command.player, false)
-        } else if (outcome === 'jailed') {
-          events.push({ type: 'turnEnded', player: command.player })
-          advanceTurn(state, events)
-        }
+        finishLandingOutcome(state, events, command.player, outcome, false)
       } else {
         finishTurnStep(state, events, command.player, player.doubles > 0)
       }

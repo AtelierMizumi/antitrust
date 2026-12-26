@@ -1,0 +1,790 @@
+import type { Settings } from '@antitrust/content'
+import { classicBoard, classicDecks, classicMode } from '@antitrust/content'
+import type { Command, Game, GameEvent, PlayerId } from '@antitrust/engine'
+import { createGame } from '@antitrust/engine'
+import {
+  type ChatPayload,
+  createBrowserSocket,
+  DEFAULT_ICE_SERVERS,
+  HostSession,
+  type Message,
+  makeMessage,
+  type NetReactionKind,
+  type Seat as NetSeat,
+  PeerSession,
+  type ReactionPayload,
+  type RtcFactory,
+  type RtcIceServer,
+  SignalingClient,
+  type SocketLike,
+  WebRtcStarHost,
+  WebRtcStarPeer,
+} from '@antitrust/net'
+import type { Seat as LocalSeat } from './types'
+
+const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+const ROOM_CODE_RE = /^[A-Z0-9]{4,12}$/
+const MAX_SEATS = 30
+const MAX_RECONNECT_ATTEMPTS = 5
+const HEARTBEAT_MS = 10_000
+const HASH_CHECK_MS = 20_000
+
+export function generateRoomCode(length = 6): string {
+  const bytes = new Uint8Array(length)
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256)
+    }
+  }
+  let code = ''
+  for (let i = 0; i < length; i += 1) {
+    code += ROOM_ALPHABET[(bytes[i] ?? 0) % ROOM_ALPHABET.length] ?? 'A'
+  }
+  return code
+}
+
+export function normalizeRoomCode(raw: string): string | null {
+  const clean = raw.trim().toUpperCase()
+  return ROOM_CODE_RE.test(clean) ? clean : null
+}
+
+export function parseRoomCodeFromSearch(search: string): string | null {
+  const params = new URLSearchParams(search)
+  const raw = params.get('room')
+  if (!raw) return null
+  return normalizeRoomCode(raw)
+}
+
+export function buildInviteUrl(origin: string, pathname: string, code: string): string {
+  const normalized = code.trim().toUpperCase()
+  const basePath = pathname || '/'
+  return `${origin.replace(/\/+$/, '')}${basePath}?room=${encodeURIComponent(normalized)}`
+}
+
+export function buildEdgeWsUrl(origin: string, code: string, edgeBase?: string): string {
+  const base = (edgeBase?.trim() || origin).replace(/\/+$/, '')
+  const wsBase = base.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://')
+  return `${wsBase}/rooms/${encodeURIComponent(code.trim().toUpperCase())}`
+}
+
+export function buildOnlineMatchSeats(
+  presence: readonly NetSeat[],
+  botConfigSeats: readonly LocalSeat[],
+): NetSeat[] {
+  const humans = [...presence]
+    .filter((s) => !s.isBot && s.peerId !== null)
+    .sort((a, b) => Number(b.isHost) - Number(a.isHost))
+  const bots = botConfigSeats.filter((s) => s.kind === 'bot')
+  const combined: NetSeat[] = []
+
+  for (const h of humans) {
+    if (combined.length >= MAX_SEATS) break
+    combined.push({
+      peerId: h.peerId,
+      name: h.name,
+      isHost: h.isHost,
+      isBot: false,
+      playerId: combined.length,
+    })
+  }
+  for (const b of bots) {
+    if (combined.length >= MAX_SEATS) break
+    combined.push({
+      peerId: null,
+      name: b.name.trim() || `Bot ${combined.length}`,
+      isHost: false,
+      isBot: true,
+      playerId: combined.length,
+    })
+  }
+  return combined
+}
+
+export function resolveMatchSettings(settings: Settings, seatCount: number): Settings {
+  return {
+    ...settings,
+    maxPlayers: Math.min(MAX_SEATS, Math.max(settings.maxPlayers, seatCount)),
+  }
+}
+
+export function selectActiveSeats(
+  hostSeats: NetSeat[] | undefined,
+  peerSeats: NetSeat[] | undefined,
+  lobbySeats: NetSeat[],
+  presenceSeats: NetSeat[],
+): NetSeat[] {
+  if (hostSeats && hostSeats.length > 0) return hostSeats
+  if (peerSeats && peerSeats.length > 0) return peerSeats
+  if (lobbySeats.length > 0) return lobbySeats
+  return presenceSeats
+}
+
+export function getOrCreatePeerId(roomCode: string): string {
+  const key = `antitrust.peerId.${roomCode.toUpperCase()}`
+  try {
+    const existing = window.sessionStorage.getItem(key)
+    if (existing && /^[A-Za-z0-9_-]{4,64}$/.test(existing)) {
+      return existing
+    }
+    const rand =
+      typeof globalThis.crypto?.randomUUID === 'function'
+        ? globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+        : Math.random().toString(36).slice(2, 14)
+    const id = `p_${rand}`
+    window.sessionStorage.setItem(key, id)
+    return id
+  } catch {
+    return `p_${Math.random().toString(36).slice(2, 14)}`
+  }
+}
+
+export async function fetchIceServers(edgeBase?: string): Promise<RtcIceServer[]> {
+  const base = (edgeBase?.trim() || '').replace(/\/+$/, '')
+  const url = `${base}/turn`
+  try {
+    const res = await fetch(url)
+    if (!res.ok) return DEFAULT_ICE_SERVERS
+    const data = (await res.json()) as { iceServers?: RtcIceServer[] }
+    if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+      return data.iceServers
+    }
+  } catch {
+    // Fall back to default public STUN servers.
+  }
+  return DEFAULT_ICE_SERVERS
+}
+
+export type P2pStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error'
+
+export interface P2pRoomSnapshot {
+  roomCode: string
+  peerId: string
+  isHost: boolean
+  hostPresent: boolean
+  status: P2pStatus
+  errorCode: string | null
+  errorMessage: string | null
+  seats: NetSeat[]
+  connectedPeers: string[]
+  p2pOpen: boolean
+  myPlayerId: PlayerId | null
+  hostPlayerId: PlayerId | null
+}
+
+export interface P2pRoomCallbacks {
+  onSnapshot: (snap: P2pRoomSnapshot) => void
+  onGameState?: (game: Game, seats: NetSeat[]) => void
+  onEvents?: (events: GameEvent[], prevGame: Game | null, nextGame: Game) => void
+  onChat?: (payload: ChatPayload) => void
+  onReaction?: (payload: ReactionPayload) => void
+  onReturnToLobby?: () => void
+  onError?: (code: string, message: string, fatal: boolean) => void
+}
+
+export interface P2pRoomDeps {
+  origin?: string
+  createSocket?: (url: string) => SocketLike
+  rtcFactory?: RtcFactory
+  fetchIce?: () => Promise<RtcIceServer[]>
+  getPeerId?: (roomCode: string) => string
+  setTimeout?: (fn: () => void, ms: number) => number
+  clearTimeout?: (id: number) => void
+  setInterval?: (fn: () => void, ms: number) => number
+  clearInterval?: (id: number) => void
+}
+
+function getEdgeBase(): string | undefined {
+  const env = import.meta.env as { VITE_EDGE_URL?: string }
+  return env.VITE_EDGE_URL
+}
+
+export class P2pRoomClient {
+  private roomCode = ''
+  private peerId = ''
+  private displayName = ''
+  private isHost = false
+  private status: P2pStatus = 'idle'
+  private errorCode: string | null = null
+  private errorMessage: string | null = null
+  private presenceSeats: NetSeat[] = []
+  private botConfigSeats: LocalSeat[] = []
+  private lobbySeats: NetSeat[] = []
+  private signaling: SignalingClient | null = null
+  private rtcHost: WebRtcStarHost | null = null
+  private rtcPeer: WebRtcStarPeer | null = null
+  private hostSession: HostSession | null = null
+  private peerSession: PeerSession | null = null
+  private lastGame: Game | null = null
+  private iceServers: RtcIceServer[] = DEFAULT_ICE_SERVERS
+  private hostPeerId: string | null = null
+  private destroyed = false
+  private intentionalLeave = false
+  private reconnectAttempts = 0
+  private reconnectTimer: number | null = null
+  private heartbeatTimer: number | null = null
+  private hashCheckTimer: number | null = null
+  private readonly callbacks: P2pRoomCallbacks
+  private readonly deps: {
+    origin: string
+    createSocket: (url: string) => SocketLike
+    rtcFactory?: RtcFactory
+    fetchIce: () => Promise<RtcIceServer[]>
+    getPeerId: (roomCode: string) => string
+    setTimeout: (fn: () => void, ms: number) => number
+    clearTimeout: (id: number) => void
+    setInterval: (fn: () => void, ms: number) => number
+    clearInterval: (id: number) => void
+  }
+
+  constructor(callbacks: P2pRoomCallbacks, deps: P2pRoomDeps = {}) {
+    this.callbacks = callbacks
+    this.deps = {
+      origin: deps.origin ?? (typeof window !== 'undefined' ? window.location.origin : ''),
+      createSocket: deps.createSocket ?? createBrowserSocket,
+      rtcFactory: deps.rtcFactory,
+      fetchIce: deps.fetchIce ?? (() => fetchIceServers(getEdgeBase())),
+      getPeerId: deps.getPeerId ?? getOrCreatePeerId,
+      setTimeout: deps.setTimeout ?? ((fn, ms) => Number(globalThis.setTimeout(fn, ms))),
+      clearTimeout: deps.clearTimeout ?? ((id) => globalThis.clearTimeout(id)),
+      setInterval: deps.setInterval ?? ((fn, ms) => Number(globalThis.setInterval(fn, ms))),
+      clearInterval: deps.clearInterval ?? ((id) => globalThis.clearInterval(id)),
+    }
+  }
+
+  private emitSnapshot(): void {
+    const activeSeats = selectActiveSeats(
+      this.hostSession?.seats,
+      this.peerSession?.seats,
+      this.lobbySeats,
+      this.presenceSeats,
+    )
+    const me = activeSeats.find((s) => s.peerId === this.peerId)
+    const host = activeSeats.find((s) => s.isHost)
+    const connectedPeers = this.isHost
+      ? (this.rtcHost?.getConnectedPeerIds() ?? [])
+      : this.rtcPeer?.isOpen() && this.hostPeerId
+        ? [this.hostPeerId]
+        : []
+
+    const hostPresent = this.isHost || this.presenceSeats.some((s) => s.isHost)
+
+    this.callbacks.onSnapshot({
+      roomCode: this.roomCode,
+      peerId: this.peerId,
+      isHost: this.isHost,
+      hostPresent,
+      status: this.status,
+      errorCode: this.errorCode,
+      errorMessage: this.errorMessage,
+      seats: activeSeats,
+      connectedPeers,
+      p2pOpen: this.isHost ? connectedPeers.length > 0 : (this.rtcPeer?.isOpen() ?? false),
+      myPlayerId: me?.playerId ?? null,
+      hostPlayerId: host?.playerId ?? null,
+    })
+  }
+
+  private clearTimers(): void {
+    if (this.reconnectTimer !== null) {
+      this.deps.clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+    if (this.heartbeatTimer !== null) {
+      this.deps.clearInterval(this.heartbeatTimer)
+      this.heartbeatTimer = null
+    }
+    if (this.hashCheckTimer !== null) {
+      this.deps.clearInterval(this.hashCheckTimer)
+      this.hashCheckTimer = null
+    }
+  }
+
+  private startMaintenanceTimers(): void {
+    if (this.heartbeatTimer !== null) this.deps.clearInterval(this.heartbeatTimer)
+    if (this.hashCheckTimer !== null) this.deps.clearInterval(this.hashCheckTimer)
+
+    this.heartbeatTimer = this.deps.setInterval(() => {
+      if (this.isHost && this.hostSession) {
+        for (const id of this.rtcHost?.getConnectedPeerIds() ?? []) {
+          this.hostSession.sendPing(id)
+        }
+      } else if (!this.isHost && this.peerSession && this.rtcPeer?.isOpen()) {
+        this.peerSession.sendPing()
+      }
+    }, HEARTBEAT_MS)
+
+    if (this.isHost) {
+      this.hashCheckTimer = this.deps.setInterval(() => {
+        if (this.hostSession) {
+          this.hostSession.requestHashCheck()
+        }
+      }, HASH_CHECK_MS)
+    }
+  }
+
+  private syncLobbyRoster(): void {
+    if (!this.isHost) return
+    const merged = buildOnlineMatchSeats(this.presenceSeats, this.botConfigSeats)
+    this.lobbySeats = merged
+    if (this.hostSession) {
+      this.hostSession.updateSeats(merged)
+    } else {
+      this.rtcHost?.broadcast(makeMessage('roster', { seats: merged }))
+    }
+    this.emitSnapshot()
+  }
+
+  setBotConfig(seats: LocalSeat[]): void {
+    this.botConfigSeats = seats.filter((s) => s.kind === 'bot')
+    if (this.isHost && !this.hostSession) {
+      this.syncLobbyRoster()
+    }
+  }
+
+  private setupRtcHost(): void {
+    this.rtcHost?.close()
+    this.rtcHost = new WebRtcStarHost({
+      iceServers: this.iceServers,
+      rtcFactory: this.deps.rtcFactory,
+      sendSignal: (to, data) => {
+        this.signaling?.sendSignal(to, data)
+      },
+      onPeerOpen: (peerId) => {
+        if (this.hostSession) {
+          this.hostSession.sendSnapshot(peerId)
+        } else if (this.lobbySeats.length > 0) {
+          this.rtcHost?.send(peerId, makeMessage('roster', { seats: this.lobbySeats }))
+        }
+        this.emitSnapshot()
+      },
+      onPeerClose: () => {
+        this.emitSnapshot()
+      },
+      onMessage: (peerId, msg) => {
+        if (this.hostSession) {
+          this.hostSession.handleMessage(peerId, msg)
+          return
+        }
+        // Handle lobby chat / reactions / ping before match starts
+        if (msg.type === 'chat') {
+          const sender = this.presenceSeats.find((s) => s.peerId === peerId)
+          if (!sender) return
+          const text = msg.payload.text.trim()
+          if (!text) return
+          const payload: ChatPayload = {
+            from: sender.name,
+            text: text.slice(0, 2000),
+            ts: Date.now(),
+          }
+          this.rtcHost?.broadcast(makeMessage('chat', payload))
+          this.callbacks.onChat?.(payload)
+        } else if (msg.type === 'reaction') {
+          const sender =
+            this.lobbySeats.find((s) => s.peerId === peerId) ??
+            this.presenceSeats.find((s) => s.peerId === peerId)
+          if (!sender) return
+          const payload: ReactionPayload = {
+            from: sender.name,
+            playerId: sender.playerId,
+            kind: msg.payload.kind,
+            ts: Date.now(),
+          }
+          this.rtcHost?.broadcast(makeMessage('reaction', payload))
+          this.callbacks.onReaction?.(payload)
+        } else if (msg.type === 'ping') {
+          this.rtcHost?.send(peerId, makeMessage('pong', { ts: msg.payload.ts }))
+        }
+      },
+    })
+  }
+
+  private setupRtcPeer(): void {
+    this.rtcPeer?.close()
+    this.peerSession = new PeerSession({
+      send: (msg) => {
+        this.rtcPeer?.send(msg)
+      },
+      onState: (game, seats) => {
+        this.lastGame = game
+        this.lobbySeats = seats
+        this.callbacks.onGameState?.(game, seats)
+        this.emitSnapshot()
+      },
+      onEvents: (events) => {
+        const nextGame = this.peerSession?.game
+        if (nextGame) {
+          this.callbacks.onEvents?.(events, this.lastGame, nextGame)
+        }
+      },
+      onChat: (payload) => {
+        this.callbacks.onChat?.(payload)
+      },
+      onReaction: (payload) => {
+        this.callbacks.onReaction?.(payload)
+      },
+      onReturnToLobby: () => {
+        this.lastGame = null
+        this.callbacks.onReturnToLobby?.()
+        this.emitSnapshot()
+      },
+      onError: (code, message) => {
+        this.callbacks.onError?.(code, message, false)
+      },
+    })
+
+    this.rtcPeer = new WebRtcStarPeer({
+      iceServers: this.iceServers,
+      rtcFactory: this.deps.rtcFactory,
+      sendSignal: (to, data) => {
+        this.signaling?.sendSignal(to, data)
+      },
+      onOpen: () => {
+        this.reconnectAttempts = 0
+        this.emitSnapshot()
+      },
+      onClose: () => {
+        this.emitSnapshot()
+        if (!this.intentionalLeave && !this.destroyed) {
+          this.scheduleReconnect()
+        }
+      },
+      onMessage: (msg) => {
+        if (msg.type === 'roster' && !this.peerSession?.game) {
+          this.lobbySeats = msg.payload.seats
+          this.emitSnapshot()
+          return
+        }
+        this.peerSession?.handleMessage(msg)
+      },
+    })
+  }
+
+  private scheduleReconnect(): void {
+    if (this.destroyed || this.intentionalLeave || !this.roomCode) return
+    if (this.reconnectTimer !== null) return
+    if (this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+      this.status = 'error'
+      this.errorCode = 'reconnect_failed'
+      this.errorMessage = 'Lost connection to room'
+      this.emitSnapshot()
+      return
+    }
+    const delay = Math.min(8000, 600 * 2 ** this.reconnectAttempts)
+    this.reconnectAttempts += 1
+    this.status = 'reconnecting'
+    this.emitSnapshot()
+    this.reconnectTimer = this.deps.setTimeout(() => {
+      this.reconnectTimer = null
+      this.openSignaling(this.isHost ? 'create' : 'join')
+    }, delay)
+  }
+
+  private openSignaling(mode: 'create' | 'join'): void {
+    this.signaling?.close()
+    const edgeBase = getEdgeBase()
+    const wsUrl = buildEdgeWsUrl(this.deps.origin, this.roomCode, edgeBase)
+    const socket = this.deps.createSocket(wsUrl)
+
+    this.signaling = new SignalingClient(socket, {
+      onMessage: (msg) => this.handleSignalingMessage(msg),
+      onClose: () => {
+        if (!this.intentionalLeave && !this.destroyed) {
+          this.scheduleReconnect()
+        }
+      },
+    })
+
+    if (mode === 'create') {
+      this.signaling.createRoom(this.displayName, this.peerId)
+    } else {
+      this.signaling.joinRoom(this.displayName, this.peerId)
+    }
+  }
+
+  private handleSignalingMessage(msg: Message): void {
+    switch (msg.type) {
+      case 'room:joined': {
+        this.isHost = msg.payload.isHost
+        this.status = 'connected'
+        this.errorCode = null
+        this.errorMessage = null
+        this.reconnectAttempts = 0
+        // Preserve active WebRTC connections and sessions across signaling WS reconnects.
+        if (this.isHost) {
+          if (!this.rtcHost) this.setupRtcHost()
+        } else {
+          if (!this.rtcPeer || !this.peerSession) this.setupRtcPeer()
+        }
+        this.startMaintenanceTimers()
+        this.emitSnapshot()
+        return
+      }
+      case 'roster': {
+        this.presenceSeats = msg.payload.seats
+        const host = this.presenceSeats.find((s) => s.isHost)
+        if (this.isHost) {
+          // Close connections for peers that left the room roster.
+          const present = new Set(
+            this.presenceSeats.map((s) => s.peerId).filter((id): id is string => id !== null),
+          )
+          for (const connected of this.rtcHost?.getConnectedPeerIds() ?? []) {
+            if (!present.has(connected)) {
+              this.rtcHost?.removePeer(connected)
+            }
+          }
+          if (!this.hostSession) {
+            this.syncLobbyRoster()
+          } else {
+            this.emitSnapshot()
+          }
+        } else {
+          if (
+            host?.peerId &&
+            (host.peerId !== this.hostPeerId || !this.rtcPeer?.isConnectingOrOpen())
+          ) {
+            this.hostPeerId = host.peerId
+            void this.rtcPeer?.connect(host.peerId)
+          }
+          if (this.lobbySeats.length === 0) {
+            this.lobbySeats = msg.payload.seats
+          }
+          this.emitSnapshot()
+        }
+        return
+      }
+      case 'signal': {
+        const { from, data } = msg.payload
+        if (!from) return
+        if (this.isHost) {
+          void this.rtcHost?.handleSignal(from, data)
+        } else {
+          void this.rtcPeer?.handleSignal(from, data)
+        }
+        return
+      }
+      case 'error': {
+        const { code, message, fatal } = msg.payload
+        this.errorCode = code
+        this.errorMessage = message
+        if (fatal) {
+          this.intentionalLeave = true
+          this.status = 'error'
+          this.clearTimers()
+          this.rtcHost?.close()
+          this.rtcPeer?.close()
+          this.signaling?.close()
+        }
+        this.callbacks.onError?.(code, message, Boolean(fatal))
+        this.emitSnapshot()
+        return
+      }
+      default:
+        return
+    }
+  }
+
+  async createRoom(name: string, code?: string): Promise<string> {
+    this.intentionalLeave = false
+    this.destroyed = false
+    this.roomCode = normalizeRoomCode(code ?? '') ?? generateRoomCode()
+    this.displayName = name.trim() || 'Host'
+    this.peerId = this.deps.getPeerId(this.roomCode)
+    this.isHost = true
+    this.status = 'connecting'
+    this.errorCode = null
+    this.errorMessage = null
+    this.presenceSeats = []
+    this.lobbySeats = []
+    this.hostSession = null
+    this.peerSession = null
+    this.lastGame = null
+    this.emitSnapshot()
+
+    this.iceServers = await this.deps.fetchIce()
+    if (this.destroyed || this.intentionalLeave) return this.roomCode
+    this.openSignaling('create')
+    return this.roomCode
+  }
+
+  async joinRoom(name: string, rawCode: string): Promise<boolean> {
+    const code = normalizeRoomCode(rawCode)
+    if (!code) {
+      this.status = 'error'
+      this.errorCode = 'invalid_room_code'
+      this.errorMessage = 'Invalid room code'
+      this.emitSnapshot()
+      return false
+    }
+    this.intentionalLeave = false
+    this.destroyed = false
+    this.roomCode = code
+    this.displayName = name.trim() || 'Guest'
+    this.peerId = this.deps.getPeerId(this.roomCode)
+    this.isHost = false
+    this.status = 'connecting'
+    this.errorCode = null
+    this.errorMessage = null
+    this.presenceSeats = []
+    this.lobbySeats = []
+    this.hostSession = null
+    this.peerSession = null
+    this.hostPeerId = null
+    this.lastGame = null
+    this.emitSnapshot()
+
+    this.iceServers = await this.deps.fetchIce()
+    if (this.destroyed || this.intentionalLeave) return false
+    this.openSignaling('join')
+    return true
+  }
+
+  startMatch(botSeats: LocalSeat[], settings: Settings, seed: number): Game | null {
+    if (!this.isHost || !this.rtcHost) return null
+    const matchSeats = buildOnlineMatchSeats(this.presenceSeats, botSeats)
+    if (matchSeats.length < 2) return null
+
+    const step = createGame({
+      modeId: classicMode.id,
+      board: classicBoard,
+      decks: classicDecks,
+      settings: resolveMatchSettings(settings, matchSeats.length),
+      players: matchSeats.map((s, id) => ({
+        id,
+        name: s.name,
+        isBot: s.isBot,
+      })),
+      seed,
+    })
+
+    this.lobbySeats = matchSeats
+    this.lastGame = step.game
+    this.hostSession = new HostSession({
+      game: step.game,
+      seats: matchSeats,
+      transport: this.rtcHost,
+      onUpdate: (nextGame, events) => {
+        const prev = this.lastGame
+        this.lastGame = nextGame
+        if (prev) this.callbacks.onEvents?.(events, prev, nextGame)
+        this.callbacks.onGameState?.(nextGame, matchSeats)
+        this.emitSnapshot()
+      },
+      onChat: (payload) => {
+        this.callbacks.onChat?.(payload)
+      },
+      onReaction: (payload) => {
+        this.callbacks.onReaction?.(payload)
+      },
+      onError: (_peerId, code, message) => {
+        this.callbacks.onError?.(code, message, false)
+      },
+    })
+
+    this.hostSession.broadcastSnapshot()
+    this.callbacks.onGameState?.(step.game, matchSeats)
+    this.emitSnapshot()
+    return step.game
+  }
+
+  sendCommand(command: Command): void {
+    if (this.isHost && this.hostSession) {
+      this.hostSession.submitLocalCommand(command)
+    } else if (!this.isHost && this.peerSession) {
+      this.peerSession.sendCommand(command)
+    }
+  }
+
+  sendChat(text: string): void {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    if (this.isHost) {
+      if (this.hostSession) {
+        const me = this.hostSession.seats.find((s) => s.peerId === this.peerId)
+        this.hostSession.sendChat(trimmed, me?.playerId ?? null)
+      } else {
+        const payload: ChatPayload = {
+          from: this.displayName,
+          text: trimmed.slice(0, 2000),
+          ts: Date.now(),
+        }
+        this.rtcHost?.broadcast(makeMessage('chat', payload))
+        this.callbacks.onChat?.(payload)
+      }
+    } else if (this.peerSession) {
+      this.peerSession.sendChat(trimmed, this.displayName)
+    }
+  }
+
+  sendReaction(kind: NetReactionKind): void {
+    if (this.isHost) {
+      if (this.hostSession) {
+        const me = this.hostSession.seats.find((s) => s.peerId === this.peerId)
+        this.hostSession.sendReaction(kind, me?.playerId ?? null)
+      } else {
+        const me = this.lobbySeats.find((s) => s.peerId === this.peerId)
+        const payload: ReactionPayload = {
+          from: this.displayName,
+          playerId: me?.playerId ?? null,
+          kind,
+          ts: Date.now(),
+        }
+        this.rtcHost?.broadcast(makeMessage('reaction', payload))
+        this.callbacks.onReaction?.(payload)
+      }
+    } else if (this.peerSession) {
+      const me = this.lobbySeats.find((s) => s.peerId === this.peerId)
+      this.peerSession.sendReaction(kind, this.displayName, me?.playerId ?? null)
+    }
+  }
+
+  kickPeer(peerId: string): void {
+    if (!this.isHost) return
+    this.signaling?.kickPeer(peerId)
+  }
+
+  returnToLobby(): void {
+    if (this.isHost && this.hostSession) {
+      this.hostSession.returnToLobby()
+    }
+    this.hostSession = null
+    this.lastGame = null
+    if (this.peerSession) {
+      this.peerSession.game = null
+    }
+    this.emitSnapshot()
+  }
+
+  leaveRoom(): void {
+    this.intentionalLeave = true
+    this.clearTimers()
+    try {
+      this.signaling?.leaveRoom()
+    } catch {
+      // ignore if socket already closed
+    }
+    this.signaling?.close()
+    this.signaling = null
+    this.rtcHost?.close()
+    this.rtcHost = null
+    this.rtcPeer?.close()
+    this.rtcPeer = null
+    this.hostSession = null
+    this.peerSession = null
+    this.lastGame = null
+    this.roomCode = ''
+    this.presenceSeats = []
+    this.lobbySeats = []
+    this.hostPeerId = null
+    this.status = 'idle'
+    this.errorCode = null
+    this.errorMessage = null
+    this.emitSnapshot()
+  }
+
+  destroy(): void {
+    this.destroyed = true
+    this.leaveRoom()
+  }
+}

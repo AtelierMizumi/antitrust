@@ -1,0 +1,442 @@
+import { classicMode } from '@antitrust/content'
+import { type Game, hashState } from '@antitrust/engine'
+import {
+  decodeMessage,
+  encodeMessage,
+  type Message,
+  makeMessage,
+  type Seat as NetSeat,
+  type RtcDataChannelLike,
+  type RtcFactory,
+  type RtcIceCandidateInit,
+  type RtcPeerConnectionLike,
+  type RtcSessionDescriptionInit,
+  type SocketLike,
+} from '@antitrust/net'
+import { describe, expect, it } from 'vitest'
+import {
+  buildEdgeWsUrl,
+  buildInviteUrl,
+  buildOnlineMatchSeats,
+  generateRoomCode,
+  P2pRoomClient,
+  type P2pRoomDeps,
+  type P2pRoomSnapshot,
+  parseRoomCodeFromSearch,
+  resolveMatchSettings,
+  selectActiveSeats,
+} from './p2pRoom'
+
+describe('p2pRoom pure helpers', () => {
+  it('generates a 6-character unambiguous uppercase room code', () => {
+    const code = generateRoomCode()
+    expect(code).toMatch(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/)
+  })
+
+  it('parses room code from URL search string and rejects invalid codes', () => {
+    expect(parseRoomCodeFromSearch('?room=ab12cd')).toBe('AB12CD')
+    expect(parseRoomCodeFromSearch('?foo=1&room=hk99')).toBe('HK99')
+    expect(parseRoomCodeFromSearch('?room=bad!!')).toBeNull()
+    expect(parseRoomCodeFromSearch('?room=ab')).toBeNull()
+    expect(parseRoomCodeFromSearch('?other=123')).toBeNull()
+    expect(parseRoomCodeFromSearch('')).toBeNull()
+  })
+
+  it('builds invite URLs and edge WebSocket URLs correctly', () => {
+    expect(buildInviteUrl('https://antitrust.app', '/', 'ab12cd')).toBe(
+      'https://antitrust.app/?room=AB12CD',
+    )
+    expect(buildInviteUrl('http://localhost:5173', '/play', 'XYZ789')).toBe(
+      'http://localhost:5173/play?room=XYZ789',
+    )
+    expect(buildEdgeWsUrl('https://antitrust.app', 'ab12cd')).toBe(
+      'wss://antitrust.app/rooms/AB12CD',
+    )
+    expect(buildEdgeWsUrl('http://localhost:5173', 'HK2345')).toBe(
+      'ws://localhost:5173/rooms/HK2345',
+    )
+    expect(buildEdgeWsUrl('http://localhost:5173', 'HK2345', 'https://edge.example.com/')).toBe(
+      'wss://edge.example.com/rooms/HK2345',
+    )
+  })
+
+  it('merges presence roster with host bots cleanly and caps at 30 seats', () => {
+    const presence = [
+      { peerId: 'peer_guest_2', name: 'Guest', isHost: false, isBot: false, playerId: null },
+      { peerId: 'peer_host_1', name: 'Host', isHost: true, isBot: false, playerId: null },
+    ]
+    const bots = [
+      { kind: 'bot' as const, name: 'Bot A', difficulty: 'easy' as const },
+      { kind: 'bot' as const, name: 'Bot B', difficulty: 'hard' as const },
+      { kind: 'human' as const, name: 'Ignored', difficulty: 'normal' as const },
+    ]
+    const merged = buildOnlineMatchSeats(presence, bots)
+    expect(merged).toEqual([
+      { peerId: 'peer_host_1', name: 'Host', isHost: true, isBot: false, playerId: 0 },
+      { peerId: 'peer_guest_2', name: 'Guest', isHost: false, isBot: false, playerId: 1 },
+      { peerId: null, name: 'Bot A', isHost: false, isBot: true, playerId: 2 },
+      { peerId: null, name: 'Bot B', isHost: false, isBot: true, playerId: 3 },
+    ])
+
+    const manyBots = Array.from({ length: 35 }, (_, i) => ({
+      kind: 'bot' as const,
+      name: `Bot ${i}`,
+      difficulty: 'normal' as const,
+    }))
+    const capped = buildOnlineMatchSeats(presence, manyBots)
+    expect(capped).toHaveLength(30)
+    expect(capped[29]?.playerId).toBe(29)
+  })
+
+  it('falls back to lobby/presence seats when PeerSession.seats is still empty', () => {
+    const lobby = [
+      { peerId: 'peer_host_1', name: 'Host', isHost: true, isBot: false, playerId: 0 },
+      { peerId: 'peer_guest_2', name: 'Guest', isHost: false, isBot: false, playerId: 1 },
+    ]
+    const presence = [
+      { peerId: 'peer_host_1', name: 'Host', isHost: true, isBot: false, playerId: null },
+    ]
+    const match = [
+      { peerId: 'peer_host_1', name: 'Host', isHost: true, isBot: false, playerId: 0 },
+      { peerId: 'peer_guest_2', name: 'Guest', isHost: false, isBot: false, playerId: 1 },
+    ]
+    expect(selectActiveSeats(undefined, [], lobby, presence)).toEqual(lobby)
+    expect(selectActiveSeats(undefined, [], [], presence)).toEqual(presence)
+    expect(selectActiveSeats(undefined, match, lobby, presence)).toEqual(match)
+    expect(selectActiveSeats(match, [], lobby, presence)).toEqual(match)
+  })
+
+  it('expands maxPlayers to fit online rooms larger than classic default (up to 30)', () => {
+    expect(resolveMatchSettings(classicMode.settings, 4).maxPlayers).toBe(4)
+    expect(resolveMatchSettings(classicMode.settings, 5).maxPlayers).toBe(5)
+    expect(resolveMatchSettings(classicMode.settings, 35).maxPlayers).toBe(30)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// In-memory signaling hub + paired WebRTC mock for P2pRoomClient tests
+// ---------------------------------------------------------------------------
+
+class HubSocket implements SocketLike {
+  peerId: string | null = null
+  name = ''
+  isHost = false
+  closed = false
+  private msgHandlers: Array<(data: string) => void> = []
+  private closeHandlers: Array<() => void> = []
+
+  constructor(private readonly hub: InMemoryHub) {}
+
+  send(data: string): void {
+    if (this.closed) return
+    this.hub.handleClientMessage(this, decodeMessage(data))
+  }
+
+  close(): void {
+    if (this.closed) return
+    this.closed = true
+    this.hub.handleDisconnect(this)
+    for (const h of this.closeHandlers) h()
+  }
+
+  deliver(message: Message): void {
+    if (this.closed) return
+    const raw = encodeMessage(message)
+    for (const h of this.msgHandlers) h(raw)
+  }
+
+  onMessage(handler: (data: string) => void): void {
+    this.msgHandlers.push(handler)
+  }
+
+  onClose(handler: () => void): void {
+    this.closeHandlers.push(handler)
+  }
+}
+
+class InMemoryHub {
+  sockets = new Set<HubSocket>()
+
+  createSocket(): HubSocket {
+    const s = new HubSocket(this)
+    this.sockets.add(s)
+    return s
+  }
+
+  roster(): NetSeat[] {
+    return [...this.sockets]
+      .filter((s) => s.peerId !== null && !s.closed)
+      .sort((a, b) => Number(b.isHost) - Number(a.isHost))
+      .map((s) => ({
+        peerId: s.peerId,
+        name: s.name,
+        isHost: s.isHost,
+        isBot: false,
+        playerId: null,
+      }))
+  }
+
+  broadcastRoster(): void {
+    const msg = makeMessage('roster', { seats: this.roster() })
+    for (const s of this.sockets) {
+      if (s.peerId && !s.closed) s.deliver(msg)
+    }
+  }
+
+  handleClientMessage(sender: HubSocket, msg: Message): void {
+    if (msg.type === 'room:create') {
+      sender.peerId = msg.payload.peerId
+      sender.name = msg.payload.name
+      sender.isHost = true
+      sender.deliver(makeMessage('room:joined', { peerId: sender.peerId, isHost: true }))
+      this.broadcastRoster()
+    } else if (msg.type === 'room:join') {
+      sender.peerId = msg.payload.peerId
+      sender.name = msg.payload.name
+      sender.isHost = false
+      sender.deliver(makeMessage('room:joined', { peerId: sender.peerId, isHost: false }))
+      this.broadcastRoster()
+    } else if (msg.type === 'room:leave') {
+      sender.close()
+    } else if (msg.type === 'signal' && sender.peerId && msg.payload.to) {
+      for (const s of this.sockets) {
+        if (s.peerId === msg.payload.to && !s.closed) {
+          s.deliver(makeMessage('signal', { from: sender.peerId, data: msg.payload.data }))
+        }
+      }
+    }
+  }
+
+  handleDisconnect(socket: HubSocket): void {
+    this.sockets.delete(socket)
+    if (socket.peerId) {
+      this.broadcastRoster()
+    }
+  }
+}
+
+class MockDataChannel implements RtcDataChannelLike {
+  readyState: 'connecting' | 'open' | 'closing' | 'closed' = 'connecting'
+  onopen: (() => void) | null = null
+  onclose: (() => void) | null = null
+  onerror: ((err: unknown) => void) | null = null
+  onmessage: ((ev: { data: string }) => void) | null = null
+  remote: MockDataChannel | null = null
+
+  constructor(readonly label: string) {}
+
+  openNow(): void {
+    if (this.readyState !== 'connecting') return
+    this.readyState = 'open'
+    this.onopen?.()
+  }
+
+  send(data: string): void {
+    if (this.readyState !== 'open') return
+    if (this.remote?.readyState === 'open') {
+      this.remote.onmessage?.({ data })
+    }
+  }
+
+  close(): void {
+    if (this.readyState === 'closed') return
+    this.readyState = 'closed'
+    this.onclose?.()
+    if (this.remote && this.remote.readyState !== 'closed') {
+      this.remote.readyState = 'closed'
+      this.remote.onclose?.()
+    }
+  }
+}
+
+function createPairedRtcPool() {
+  const offers = new Map<string, MockPeerConnection>()
+  let seq = 0
+
+  class MockPeerConnection implements RtcPeerConnectionLike {
+    onicecandidate: ((ev: { candidate: RtcIceCandidateInit | null }) => void) | null = null
+    ondatachannel: ((ev: { channel: RtcDataChannelLike }) => void) | null = null
+    onconnectionstatechange: (() => void) | null = null
+    connectionState = 'new'
+    localChannel: MockDataChannel | null = null
+    id: string
+    peer: MockPeerConnection | null = null
+
+    constructor() {
+      seq += 1
+      this.id = `pc_${seq}`
+    }
+
+    createDataChannel(label: string): RtcDataChannelLike {
+      const ch = new MockDataChannel(label)
+      this.localChannel = ch
+      return ch
+    }
+
+    async createOffer(): Promise<RtcSessionDescriptionInit> {
+      offers.set(this.id, this)
+      return { type: 'offer', sdp: this.id }
+    }
+
+    async createAnswer(): Promise<RtcSessionDescriptionInit> {
+      return { type: 'answer', sdp: this.id }
+    }
+
+    async setLocalDescription(): Promise<void> {}
+
+    async setRemoteDescription(desc: RtcSessionDescriptionInit): Promise<void> {
+      if (desc.type === 'offer') {
+        const offerPc = offers.get(desc.sdp)
+        if (offerPc) {
+          this.peer = offerPc
+          offerPc.peer = this
+        }
+      } else if (desc.type === 'answer' && this.localChannel && this.peer) {
+        const remoteCh = new MockDataChannel(this.localChannel.label)
+        this.localChannel.remote = remoteCh
+        remoteCh.remote = this.localChannel
+        this.connectionState = 'connected'
+        this.peer.connectionState = 'connected'
+        this.peer.ondatachannel?.({ channel: remoteCh })
+        this.localChannel.openNow()
+        remoteCh.openNow()
+      }
+    }
+
+    async addIceCandidate(): Promise<void> {}
+
+    close(): void {
+      this.connectionState = 'closed'
+      this.localChannel?.close()
+    }
+  }
+
+  let offerAttempts = 0
+  const rtcFactory: RtcFactory = () => {
+    const pc = new MockPeerConnection()
+    const origOffer = pc.createOffer.bind(pc)
+    pc.createOffer = async () => {
+      offerAttempts += 1
+      return origOffer()
+    }
+    return pc
+  }
+
+  return { rtcFactory, getOfferAttempts: () => offerAttempts }
+}
+
+async function flush(rounds = 12): Promise<void> {
+  for (let i = 0; i < rounds; i += 1) {
+    await Promise.resolve()
+  }
+}
+
+describe('P2pRoomClient state machine', () => {
+  it('survives host signaling reconnect, avoids offer thrashing on roster bursts, relays returnToLobby, and exposes hostPresent', async () => {
+    const hub = new InMemoryHub()
+    const pool = createPairedRtcPool()
+    const hostSockets: HubSocket[] = []
+
+    const makeDeps = (peerId: string, recordHostSocket = false): P2pRoomDeps => ({
+      origin: 'http://localhost:5173',
+      createSocket: () => {
+        const s = hub.createSocket()
+        if (recordHostSocket) hostSockets.push(s)
+        return s
+      },
+      rtcFactory: pool.rtcFactory,
+      fetchIce: async () => [],
+      getPeerId: () => peerId,
+      setTimeout: (fn, ms) => Number(globalThis.setTimeout(fn, Math.min(ms, 5))),
+      clearTimeout: (id) => globalThis.clearTimeout(id),
+      setInterval: () => 1,
+      clearInterval: () => {},
+    })
+
+    const state: {
+      hostSnap: P2pRoomSnapshot | null
+      guestSnap: P2pRoomSnapshot | null
+      guestGame: Game | null
+      guestReturned: number
+    } = {
+      hostSnap: null,
+      guestSnap: null,
+      guestGame: null,
+      guestReturned: 0,
+    }
+
+    const host = new P2pRoomClient(
+      {
+        onSnapshot: (s) => {
+          state.hostSnap = s
+        },
+      },
+      makeDeps('peer_host_1', true),
+    )
+
+    const guest = new P2pRoomClient(
+      {
+        onSnapshot: (s) => {
+          state.guestSnap = s
+        },
+        onGameState: (g) => {
+          state.guestGame = g
+        },
+        onReturnToLobby: () => {
+          state.guestReturned += 1
+          state.guestGame = null
+        },
+      },
+      makeDeps('peer_guest_2'),
+    )
+
+    await host.createRoom('Host', 'ROOM12')
+    await flush()
+    await guest.joinRoom('Guest', 'ROOM12')
+    await flush()
+
+    expect(state.hostSnap?.p2pOpen).toBe(true)
+    expect(state.guestSnap?.p2pOpen).toBe(true)
+    expect(state.guestSnap?.hostPresent).toBe(true)
+    expect(pool.getOfferAttempts()).toBe(1)
+
+    // Burst of roster updates while connected must NOT trigger new WebRTC offers
+    hub.broadcastRoster()
+    hub.broadcastRoster()
+    await flush()
+    expect(pool.getOfferAttempts()).toBe(1)
+
+    // Start match -> Guest receives matching snapshot
+    const started = host.startMatch([], classicMode.settings, 42)
+    await flush()
+    expect(started).not.toBeNull()
+    expect(state.guestGame).not.toBeNull()
+    expect(state.guestGame ? hashState(state.guestGame.state) : '').toBe(
+      started ? hashState(started.state) : '',
+    )
+
+    // Simulate Host signaling WS drop + reconnect delivering room:joined again
+    const latestHostWs = hostSockets.at(-1)
+    latestHostWs?.deliver(makeMessage('room:joined', { peerId: 'peer_host_1', isHost: true }))
+    await flush()
+
+    // Live DataChannel and HostSession must remain intact!
+    host.sendCommand({ type: 'roll', player: 0 })
+    await flush()
+    expect(state.guestGame?.state.seq).toBe(1)
+
+    // Host clicks Return to Lobby -> Guest returns cleanly
+    host.returnToLobby()
+    await flush()
+    expect(state.guestReturned).toBe(1)
+    expect(state.guestGame).toBeNull()
+
+    // Host leaves -> Guest sees hostPresent === false
+    host.leaveRoom()
+    await flush()
+    expect(state.guestSnap?.hostPresent).toBe(false)
+
+    guest.destroy()
+    host.destroy()
+  })
+})

@@ -36,6 +36,7 @@ describe('protocol envelopes', () => {
       makeMessage('room:create', { name: 'Host', peerId: 'peer_host_1' }),
       makeMessage('room:join', { name: 'Guest', peerId: 'peer_guest_2' }),
       makeMessage('room:leave', {}),
+      makeMessage('room:lobby', {}),
       makeMessage('room:kick', { peerId: 'peer_guest_2' }),
       makeMessage('room:joined', { peerId: 'peer_guest_2', isHost: false }),
       makeMessage('roster', { seats }),
@@ -46,6 +47,8 @@ describe('protocol envelopes', () => {
         data: iceCandidateSignal('candidate:1', '0', 0),
       }),
       makeMessage('chat', { from: 'Host', text: 'hi', ts: 12345 }),
+      makeMessage('reaction', { from: 'Host', playerId: 0, kind: 'wave', ts: 12346 }),
+      makeMessage('reaction', { from: 'Guest', playerId: 1, kind: 'gg', ts: 12347 }),
       makeMessage('snapshot', {
         seats,
         state: init.game.state,

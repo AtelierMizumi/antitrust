@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest'
+import { computeHopPath } from './tokenPath'
+
+describe('computeHopPath', () => {
+  it('returns empty path when staying on the same tile', () => {
+    expect(computeHopPath(5, 5)).toEqual([])
+  })
+
+  it('steps clockwise one tile at a time for forward moves', () => {
+    expect(computeHopPath(0, 5)).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('wraps around the end of the board clockwise', () => {
+    expect(computeHopPath(38, 2)).toEqual([39, 0, 1, 2])
+  })
+
+  it('steps backwards for short pull-back moves (up to 3 tiles)', () => {
+    expect(computeHopPath(10, 7)).toEqual([9, 8, 7])
+    expect(computeHopPath(1, 39)).toEqual([0, 39])
+  })
+
+  it('jumps directly in one step when direct option is true', () => {
+    expect(computeHopPath(30, 10, 40, { direct: true })).toEqual([10])
+  })
+
+  it('throws when from or to is out of range', () => {
+    expect(() => computeHopPath(-1, 5)).toThrow()
+    expect(() => computeHopPath(0, 40)).toThrow()
+  })
+})

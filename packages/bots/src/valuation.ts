@@ -1,0 +1,487 @@
+import type { Command, Game, Pending, PlayerId, TileIndex } from '@antitrust/engine'
+import {
+  boardStage,
+  computeSafetyReserve,
+  deterministicUnit,
+  estimateTileRent,
+  expectedRentAhead,
+  groupOwnership,
+  groupTiles,
+  houseRefund,
+  isBuyable,
+  mortgageValue,
+  ownsWholeGroup,
+  unmortgageCost,
+} from './economy'
+import { type BotDifficulty, PROFILES } from './types'
+
+type AuctionPending = Extract<Pending, { kind: 'auction' }>
+
+function propertyQualityMultiplier(tile: {
+  kind: 'property'
+  price: number
+  houseCost: number
+  rent: readonly [number, number, number, number, number, number]
+}): number {
+  // Derive ROI from the tile's own numbers (zero hardcoded board indices).
+  const investTo3 = tile.price + 3 * tile.houseCost
+  if (investTo3 <= 0) return 1
+  const roi3 = tile.rent[3] / investTo3
+  // Classic sweet-spot streets (e.g. Ba Đình / Hai Bà Trưng / Hoàn Kiếm) score ~0.55–0.75.
+  const bonus = Math.max(-0.08, Math.min(0.18, (roi3 - 0.5) * 0.45))
+  return 1 + bonus
+}
+
+function isStrategicPriority(
+  game: Game,
+  player: PlayerId,
+  tileIndex: TileIndex,
+): {
+  completesOwn: boolean
+  blocksOpp: boolean
+} {
+  const tile = game.board.tiles[tileIndex]
+  if (!tile || !isBuyable(tile) || tile.kind !== 'property') {
+    return { completesOwn: false, blocksOpp: false }
+  }
+  const own = groupOwnership(game.board, game.state, player, tile.group)
+  return {
+    completesOwn: own.playerNeedsOne,
+    blocksOpp: own.opponentNeedsOne,
+  }
+}
+
+/**
+ * Estimates strategic value of acquiring `tileIndex` for `player`.
+ * Uses exact board data, group ownership, opponent monopoly threats, and 3-house ROI.
+ */
+export function evaluateTileValue(
+  game: Game,
+  player: PlayerId,
+  tileIndex: TileIndex,
+  difficulty: BotDifficulty,
+): number {
+  const tile = game.board.tiles[tileIndex]
+  if (!tile || !isBuyable(tile)) return 0
+
+  const profile = PROFILES[difficulty]
+  const base = tile.price
+  let multiplier = 1
+
+  if (tile.kind === 'property') {
+    const own = groupOwnership(game.board, game.state, player, tile.group)
+    multiplier = propertyQualityMultiplier(tile)
+
+    if (own.playerNeedsOne) {
+      multiplier += profile.completeGroupBonus
+    } else if (own.mine > 0 && own.opponents.size === 0) {
+      multiplier += profile.partialGroupBonus * own.mine
+    }
+
+    if (own.opponentNeedsOne) {
+      multiplier += profile.blockGroupBonus
+    } else if (own.multiOpponentSplit && own.mine === 0) {
+      multiplier *= profile.contestedDiscount
+    } else if (own.contested && !own.playerNeedsOne && !own.opponentNeedsOne) {
+      multiplier *= profile.contestedDiscount
+    }
+  } else if (tile.kind === 'rail') {
+    const own = groupOwnership(game.board, game.state, player, tile.group)
+    // Rails scale quadratically in classic rent ladders (25, 50, 100, 200).
+    const railScale = [0.95, 1.18, 1.48, 1.85]
+    multiplier = railScale[Math.min(own.mine, 3)] ?? 1.85
+    if (own.opponentNeedsOne) multiplier += profile.blockGroupBonus * 0.45
+  } else {
+    // Utilities: mild value solo, stronger when completing pair.
+    const own = groupOwnership(game.board, game.state, player, tile.group)
+    multiplier = own.mine >= 1 ? 1.12 : 0.72
+  }
+
+  if (profile.noiseAmplitude > 0) {
+    const jitter = deterministicUnit(game.state.seq, player, tileIndex, game.state.epoch)
+    multiplier *= 1 + jitter * profile.noiseAmplitude
+  }
+
+  return Math.max(1, Math.round(base * multiplier))
+}
+
+export function chooseBuyOrDecline(
+  game: Game,
+  player: PlayerId,
+  tileIndex: TileIndex,
+  price: number,
+  difficulty: BotDifficulty,
+): Command {
+  const p = game.state.players[player]
+  if (!p || p.cash < price) return { type: 'decline', player }
+
+  const profile = PROFILES[difficulty]
+  const value = evaluateTileValue(game, player, tileIndex, difficulty)
+  const reserve = computeSafetyReserve(game, player, difficulty)
+  const { completesOwn, blocksOpp } = isStrategicPriority(game, player, tileIndex)
+  const isCritical = completesOwn || blocksOpp
+
+  // Hard bot declines non-critical tiles to win them cheaper at auction when no opponent can compete.
+  if (profile.useBargainDecline && game.state.settings.auction && !isCritical) {
+    const bargainCeiling = Math.floor(price * 0.65)
+    const maxOpponentCash = game.state.players
+      .filter((o) => o.id !== player && o.status === 'active')
+      .reduce((max, o) => Math.max(max, o.cash), 0)
+    if (maxOpponentCash < bargainCeiling) {
+      return { type: 'decline', player }
+    }
+  }
+
+  // Completing own monopoly or blocking an opponent's justifies dipping into safety reserve.
+  let effectiveReserve = reserve
+  if (isCritical && difficulty !== 'easy') {
+    const expRent = expectedRentAhead(game, player)
+    effectiveReserve =
+      difficulty === 'hard' ? Math.round(expRent * 0.2) : Math.round(reserve * 0.35)
+  }
+
+  const cashAfter = p.cash - price
+  if (cashAfter >= effectiveReserve && value >= price * profile.buyRatio) {
+    return { type: 'buy', player }
+  }
+
+  // In auction-off games, grab any affordable uncontested/partial property early with lower buffer.
+  if (
+    !game.state.settings.auction &&
+    cashAfter >= Math.round(effectiveReserve * 0.6) &&
+    value >= price
+  ) {
+    return { type: 'buy', player }
+  }
+
+  return { type: 'decline', player }
+}
+
+export function chooseAuctionBid(
+  game: Game,
+  player: PlayerId,
+  auction: AuctionPending,
+  difficulty: BotDifficulty,
+): Command {
+  const p = game.state.players[player]
+  if (!p || p.cash < auction.minBid) return { type: 'pass', player }
+
+  const profile = PROFILES[difficulty]
+  const value = evaluateTileValue(game, player, auction.tile, difficulty)
+  const reserve = computeSafetyReserve(game, player, difficulty)
+  const { completesOwn, blocksOpp } = isStrategicPriority(game, player, auction.tile)
+  const isCritical = completesOwn || blocksOpp
+
+  const otherEligible = auction.eligible
+    .filter((id) => id !== player)
+    .map((id) => game.state.players[id])
+    .filter((o): o is NonNullable<typeof o> =>
+      Boolean(o && o.status === 'active' && o.cash >= auction.minBid),
+    )
+
+  // No opponent can even place minBid: take it for minBid!
+  if (otherEligible.length === 0) {
+    return { type: 'bid', player, amount: auction.minBid }
+  }
+
+  const auctionReserve =
+    isCritical && difficulty !== 'easy'
+      ? Math.round(expectedRentAhead(game, player) * (difficulty === 'hard' ? 0.15 : 0.35))
+      : Math.round(reserve * (difficulty === 'easy' ? 0.9 : 0.55))
+
+  const spendable = p.cash - auctionReserve
+  const valuationCap = Math.floor(
+    value * (isCritical && difficulty === 'hard' ? 1.0 : profile.auctionAggression),
+  )
+  const maxWilling = Math.min(p.cash, Math.max(0, Math.min(spendable, valuationCap)))
+
+  if (maxWilling < auction.minBid) {
+    return { type: 'pass', player }
+  }
+
+  // Easy bot bids a simple fraction of its willingness without opponent cash/tie-break awareness.
+  if (difficulty === 'easy') {
+    const simpleBid = Math.max(
+      auction.minBid,
+      Math.min(maxWilling, Math.floor(value * profile.auctionAggression)),
+    )
+    return { type: 'bid', player, amount: Math.floor(simpleBid) }
+  }
+
+  // Evaluate opponents' maximum cash ceiling and estimated bids (respecting engine's lowest-id tie break).
+  let maxOppCash = 0
+  let highestRequiredToBeat = auction.minBid
+  let anyLowerIdAtMaxCash = false
+
+  for (const opp of otherEligible) {
+    if (opp.cash > maxOppCash) {
+      maxOppCash = opp.cash
+      anyLowerIdAtMaxCash = opp.id < player
+    } else if (opp.cash === maxOppCash && opp.id < player) {
+      anyLowerIdAtMaxCash = true
+    }
+    const oppValue = evaluateTileValue(game, opp.id, auction.tile, 'normal')
+    const oppBidEst = Math.min(opp.cash, Math.floor(oppValue * 0.86))
+    const required = opp.id < player ? oppBidEst + 1 : oppBidEst
+    if (required > highestRequiredToBeat) highestRequiredToBeat = required
+  }
+
+  const cashCap = anyLowerIdAtMaxCash ? maxOppCash + 1 : maxOppCash
+  let bid = Math.min(maxWilling, cashCap, Math.max(auction.minBid, highestRequiredToBeat))
+
+  // On hard, make sure critical auctions stay competitive near cashCap when affordable.
+  if (isCritical && difficulty === 'hard') {
+    const target = Math.min(maxWilling, cashCap)
+    bid = Math.max(bid, Math.min(target, highestRequiredToBeat))
+  }
+
+  bid = Math.floor(Math.max(auction.minBid, Math.min(p.cash, bid)))
+  if (bid < auction.minBid) return { type: 'pass', player }
+  return { type: 'bid', player, amount: bid }
+}
+
+export function chooseJailAction(
+  game: Game,
+  player: PlayerId,
+  legal: readonly Command[],
+  difficulty: BotDifficulty,
+): Command | null {
+  const p = game.state.players[player]
+  if (!p || legal.length === 0) return null
+
+  const has = (type: Command['type']) => legal.find((m) => m.type === type)
+  const useCard = has('useJailCard')
+  const payFine = has('payJailFine')
+  const roll = has('roll')
+
+  const profile = PROFILES[difficulty]
+  const stage = boardStage(game, player)
+  const goSalary = game.state.settings.goSalary
+  const dangerHigh =
+    stage.opponentDevelopedGroups > 0 ||
+    stage.opponentMaxRent >= Math.round(goSalary * 1.5) ||
+    stage.ownedFraction >= 0.7
+
+  if (profile.lateJailShelter && dangerHigh) {
+    // Attempt 0 or 1: shelter in jail instead of paying to step on hotels.
+    if (p.jailAttempts < 2 && roll) return roll
+    // Attempt 2: use jail card to avoid paying the forced fine on a third miss.
+    if (useCard) return useCard
+    if (roll) return roll
+    return payFine ?? legal[0] ?? null
+  }
+
+  // Early game: get out and buy unowned properties ASAP.
+  if (useCard) return useCard
+  const fine = game.state.settings.jailFine
+  const fineReserve = difficulty === 'easy' ? fine * 2 : Math.max(fine, Math.round(goSalary * 0.25))
+  if (payFine && p.cash - fine >= fineReserve) return payFine
+  if (roll) return roll
+  return payFine ?? legal[0] ?? null
+}
+
+function buildMarginalScore(game: Game, tileIndex: TileIndex): number {
+  const tile = game.board.tiles[tileIndex]
+  const st = game.state.tiles[tileIndex]
+  if (!tile || !st || tile.kind !== 'property' || st.houses >= 5) return -1
+
+  const before = estimateTileRent(game.board, game.state, tileIndex, st.houses)
+  const after = estimateTileRent(game.board, game.state, tileIndex, st.houses + 1)
+  const marginal = after - before
+  let roi = marginal / tile.houseCost
+
+  // Strongly favor advancing toward the classic 3-house rent spike sweet spot.
+  if (st.houses < 3) {
+    roi *= 1.18
+  } else if (st.houses === 4) {
+    roi *= 0.92
+  }
+  return roi
+}
+
+export function chooseManageAction(
+  game: Game,
+  player: PlayerId,
+  legal: readonly Command[],
+  difficulty: BotDifficulty,
+): Command {
+  const p = game.state.players[player]
+  if (!p) return { type: 'endTurn', player }
+
+  const profile = PROFILES[difficulty]
+  const reserve = computeSafetyReserve(game, player, difficulty)
+  const buildReserve = Math.round(reserve * profile.buildReserveMultiplier)
+
+  // Priority 1: unmortgage tiles in completed monopolies so the group can earn double rent & build.
+  const unmortgages = legal.filter(
+    (m): m is Extract<Command, { type: 'unmortgage' }> => m.type === 'unmortgage',
+  )
+  const monopolyUnmortgages = unmortgages.filter((cmd) => {
+    const tile = game.board.tiles[cmd.tile]
+    return Boolean(
+      tile && isBuyable(tile) && ownsWholeGroup(game.board, game.state, player, tile.group),
+    )
+  })
+  if (monopolyUnmortgages.length > 0) {
+    let best: Extract<Command, { type: 'unmortgage' }> | null = null
+    let bestCost = Number.POSITIVE_INFINITY
+    for (const cmd of monopolyUnmortgages) {
+      const tile = game.board.tiles[cmd.tile]
+      if (!tile || !isBuyable(tile)) continue
+      const cost = unmortgageCost(tile.price)
+      if (p.cash - cost >= Math.round(reserve * 0.6) && cost < bestCost) {
+        best = cmd
+        bestCost = cost
+      }
+    }
+    if (best) return best
+  }
+
+  // Priority 2: build on the highest marginal rent-per-dollar ROI tile above buildReserve.
+  const builds = legal.filter((m): m is Extract<Command, { type: 'build' }> => m.type === 'build')
+  if (builds.length > 0) {
+    let bestCmd: Extract<Command, { type: 'build' }> | null = null
+    let bestScore = Number.NEGATIVE_INFINITY
+
+    for (const cmd of builds) {
+      const tile = game.board.tiles[cmd.tile]
+      if (tile?.kind !== 'property') continue
+      if (p.cash - tile.houseCost < buildReserve) continue
+      const score = buildMarginalScore(game, cmd.tile)
+      if (score > bestScore) {
+        bestScore = score
+        bestCmd = cmd
+      }
+    }
+    if (bestCmd) return bestCmd
+  }
+
+  // Priority 3: unmortgage other worthwhile tiles when sitting on comfortable excess cash.
+  if (unmortgages.length > 0) {
+    let best: Extract<Command, { type: 'unmortgage' }> | null = null
+    let bestValue = -1
+    for (const cmd of unmortgages) {
+      const tile = game.board.tiles[cmd.tile]
+      if (!tile || !isBuyable(tile)) continue
+      const cost = unmortgageCost(tile.price)
+      if (p.cash - cost >= Math.round(reserve * 1.25)) {
+        const val = evaluateTileValue(game, player, cmd.tile, difficulty)
+        if (val > bestValue) {
+          bestValue = val
+          best = cmd
+        }
+      }
+    }
+    if (best) return best
+  }
+
+  // Never mortgage or sellHouses during manage to guarantee monotonic cash spend & zero oscillation.
+  return { type: 'endTurn', player }
+}
+
+function mortgagePriority(game: Game, player: PlayerId, tileIndex: TileIndex): number {
+  const tile = game.board.tiles[tileIndex]
+  if (!tile || !isBuyable(tile)) return 100
+  const own = groupOwnership(game.board, game.state, player, tile.group)
+
+  if (tile.kind === 'utility') return own.mine >= 2 ? 25 : 15
+  if (tile.kind === 'rail') return 20 + own.mine * 15
+  // Dead / split street with no monopoly threat is cheapest to mortgage first.
+  if (own.contested && !own.opponentNeedsOne) return 5
+  if (own.mine === 1 && own.size > 1 && !own.opponentNeedsOne) return 10
+  if (
+    own.mine > 0 &&
+    own.opponents.size === 0 &&
+    !ownsWholeGroup(game.board, game.state, player, tile.group)
+  ) {
+    return 40
+  }
+  if (own.opponentNeedsOne) return 60
+  if (ownsWholeGroup(game.board, game.state, player, tile.group)) return 80
+  return 50
+}
+
+function sellLossPerRefund(game: Game, tileIndex: TileIndex): number {
+  const tile = game.board.tiles[tileIndex]
+  const st = game.state.tiles[tileIndex]
+  if (!tile || !st || tile.kind !== 'property' || st.houses <= 0) return Number.POSITIVE_INFINITY
+  const before = estimateTileRent(game.board, game.state, tileIndex, st.houses)
+  const after = estimateTileRent(game.board, game.state, tileIndex, st.houses - 1)
+  const refund = houseRefund(tile.houseCost)
+  if (refund <= 0) return Number.POSITIVE_INFINITY
+  return (before - after) / refund
+}
+
+export function chooseDebtAction(
+  game: Game,
+  player: PlayerId,
+  debtAmount: number,
+  legal: readonly Command[],
+  difficulty: BotDifficulty,
+): Command {
+  const p = game.state.players[player]
+  if (!p) return { type: 'bankrupt', player }
+
+  if (p.cash >= debtAmount && legal.some((m) => m.type === 'payDebt')) {
+    return { type: 'payDebt', player }
+  }
+
+  const mortgages = legal.filter(
+    (m): m is Extract<Command, { type: 'mortgage' }> => m.type === 'mortgage',
+  )
+  const sells = legal.filter(
+    (m): m is Extract<Command, { type: 'sellHouses' }> => m.type === 'sellHouses',
+  )
+
+  const profile = PROFILES[difficulty]
+  if (!profile.smartLiquidation) {
+    // Easy bot liquidates naively: sells houses first, then mortgages in tile order.
+    if (sells[0]) return sells[0]
+    if (mortgages[0]) return mortgages[0]
+    return { type: 'bankrupt', player }
+  }
+
+  const shortfall = Math.max(0, debtAmount - p.cash)
+
+  // Prefer mortgaging non-essential tiles before losing 50% on houses.
+  if (mortgages.length > 0) {
+    const sorted = [...mortgages].sort((a, b) => {
+      const pa = mortgagePriority(game, player, a.tile)
+      const pb = mortgagePriority(game, player, b.tile)
+      if (pa !== pb) return pa - pb
+
+      const ta = game.board.tiles[a.tile]
+      const tb = game.board.tiles[b.tile]
+      const va = ta && isBuyable(ta) ? mortgageValue(ta.price) : 0
+      const vb = tb && isBuyable(tb) ? mortgageValue(tb.price) : 0
+
+      // Prefer the smallest mortgage that covers the shortfall cleanly; otherwise the largest one.
+      const aCovers = va >= shortfall
+      const bCovers = vb >= shortfall
+      if (aCovers !== bCovers) return aCovers ? -1 : 1
+      return aCovers ? va - vb : vb - va
+    })
+    const best = sorted[0]
+    if (best) return best
+  }
+
+  // Otherwise sell houses from the group losing the least rent per refund dollar.
+  if (sells.length > 0) {
+    const sorted = [...sells].sort((a, b) => {
+      const la = sellLossPerRefund(game, a.tile)
+      const lb = sellLossPerRefund(game, b.tile)
+      if (la !== lb) return la - lb
+      // Tie-break by lower group size (fewer houses to rebuild later) then tile index.
+      const ta = game.board.tiles[a.tile]
+      const tb = game.board.tiles[b.tile]
+      const ga = ta?.kind === 'property' ? groupTiles(game.board, ta.group).length : 0
+      const gb = tb?.kind === 'property' ? groupTiles(game.board, tb.group).length : 0
+      if (ga !== gb) return ga - gb
+      return a.tile - b.tile
+    })
+    const best = sorted[0]
+    if (best) return best
+  }
+
+  return { type: 'bankrupt', player }
+}

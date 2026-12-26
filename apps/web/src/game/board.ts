@@ -48,40 +48,78 @@ export function tokenOffset(k: number): { dx: number; dy: number } {
   return { dx: col * step, dy: row * step }
 }
 
-/** 30 distinguishable token colors on the dark background. */
+/** 30 distinguishable token colors that read crisply on cream paper tiles. */
 export const TOKEN_COLORS: readonly string[] = [
-  '#ef4444',
-  '#f59e0b',
-  '#facc15',
-  '#22c55e',
-  '#10b981',
-  '#06b6d4',
+  '#dc2626',
+  '#d97706',
+  '#ca8a04',
+  '#15803d',
+  '#0f766e',
+  '#0369a1',
+  '#2563eb',
+  '#4f46e5',
+  '#7e22ce',
+  '#be185d',
+  '#ea580c',
+  '#0d9488',
+  '#e11d48',
+  '#b45309',
+  '#65a30d',
+  '#16a34a',
+  '#059669',
+  '#0284c7',
   '#3b82f6',
   '#6366f1',
-  '#a855f7',
-  '#ec4899',
-  '#f97316',
-  '#14b8a6',
-  '#f87171',
-  '#fb923c',
-  '#fde047',
-  '#86efac',
-  '#34d399',
-  '#22d3ee',
-  '#60a5fa',
-  '#818cf8',
-  '#c084fc',
-  '#f472b6',
-  '#fb7185',
-  '#2dd4bf',
-  '#a3e635',
-  '#e879f9',
-  '#93c5fd',
-  '#fca5a5',
-  '#d3f36b',
-  '#f0abfc',
+  '#9333ea',
+  '#db2777',
+  '#c2410c',
+  '#0891b2',
+  '#4d7c0f',
+  '#a21caf',
+  '#1d4ed8',
+  '#9f1239',
+  '#166534',
+  '#86198f',
+]
+
+/** Mirrors the 30 token identifiers defined in @antitrust/engine. */
+export const TOKEN_NAMES: readonly string[] = [
+  'crown',
+  'anchor',
+  'rocket',
+  'shield',
+  'compass',
+  'lantern',
+  'bell',
+  'gem',
+  'key',
+  'leaf',
+  'wave',
+  'bolt',
+  'flame',
+  'star',
+  'moon',
+  'sun',
+  'hex',
+  'prism',
+  'pawn',
+  'rook',
+  'knight',
+  'bishop',
+  'dice',
+  'coin',
+  'wheel',
+  'tower',
+  'bridge',
+  'train',
+  'ship',
+  'wing',
 ]
 
 export function tokenColor(playerId: number): string {
-  return TOKEN_COLORS[playerId % TOKEN_COLORS.length] ?? '#94a3b8'
+  return TOKEN_COLORS[playerId % TOKEN_COLORS.length] ?? '#475569'
+}
+
+export function tokenName(playerId: number): string {
+  return TOKEN_NAMES[playerId % TOKEN_NAMES.length] ?? 'pawn'
 }

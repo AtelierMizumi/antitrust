@@ -38,6 +38,8 @@ All ambient animations must respect `prefers-reduced-motion` and keep CPU/GPU us
 ## Party-Game Juice (Showdown Energy)
 
 - **Viewport-first board**: The tabletop is the hero and occupies the main frame; player seats hug the perimeter like friends gathered around one table instead of hiding in a spreadsheet sidebar.
+- **3D Top-Down Freeform Camera (WebGL / Three.js)**: The active match renders on a full-viewport Three.js 3D tabletop angled like a MOBA camera (~39° tilt, with a quick `3D / 2D` overhead toggle). Players can drag/pan, scroll/pinch zoom, and orbit within safe bounds around any custom-sized world-space board (24, 40, 52+ tiles). A Camera Director smoothly follows moving pawns and dramatic events by default; manual panning switches to `Free cam`, and `Space` / the Follow pill snaps back. A 2D fallback board activates automatically if WebGL is unavailable.
+- **Direct tactile interactions**: Hold-to-shake/release dice rolls rattle the 3D dice inside the wooden tray (quick tap still works, and the engine RNG remains authoritative), and human-drawn `Luck` / `Market` cards support drag-to-peel reveals (`nặn thẻ`) with a quick-reveal shortcut.
 - **Expressive pieces & motion**: Tokens hop arc-by-arc along tiles when moving; dice bounce inside a wooden center tray; auction reveals and card flips land with crisp spring easing.
 - **Reaction pops**: Short illustrated SVG reaction bubbles float near a player's seat during big swings (rent spikes, bankruptcies, jail escapes).
 - **Compact event banners**: Replace dense scrolling logs with brief punchy banners/toasts anchored near the board center, keeping a toggleable history drawer for players who want the full feed.

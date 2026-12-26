@@ -1,17 +1,64 @@
 import type { Card, Settings } from '@antitrust/content'
 import { classicMode } from '@antitrust/content'
-import type { Command, Game, GameEvent, PlayerId } from '@antitrust/engine'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Command, Game, GameEvent, PlayerId, TileIndex } from '@antitrust/engine'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActionBar } from './components/ActionBar'
-import { Board } from './components/Board'
-import { Lobby } from './components/Lobby'
-import { AuctionModal, CardModal, DebtModal, GameOverModal, ManageModal } from './components/Modals'
-import { PlayerPanel } from './components/PlayerPanel'
+import type { MoveAnimation } from './components/Board'
+import { CardPeelModal } from './components/CardPeelModal'
+import { ChatDrawer, type ChatEntry } from './components/ChatDrawer'
+import { DeedPopover } from './components/DeedPopover'
+import { EnvironmentScene } from './components/EnvironmentScene'
+import { HistoryDrawer } from './components/HistoryDrawer'
+import { Lobby, type LobbyMode } from './components/Lobby'
+import { AuctionModal, DebtModal, GameOverModal, ManageModal } from './components/Modals'
+import { UiIcon, type UiIconName } from './components/SvgIcons'
+import { TableSeats } from './components/TableSeats'
 import { nextActor, openAuction, pendingFor } from './game/deriveMoves'
+import { DEFAULT_ENVIRONMENT, type EnvironmentId } from './game/environments'
 import { type LogEntry, renderEvent } from './game/eventText'
 import { applyCommand, botMove, movesFor, startLocalGame } from './game/localGame'
-import type { Seat } from './game/types'
+import {
+  buildInviteUrl,
+  P2pRoomClient,
+  type P2pRoomSnapshot,
+  parseRoomCodeFromSearch,
+} from './game/p2pRoom'
+import {
+  extractReactions,
+  pickHeadlineIndex,
+  type ReactionKind,
+  type SeatReaction,
+} from './game/reactions'
+import { playSound, soundForEvents } from './game/sound'
+import type { BotDifficulty, Seat } from './game/types'
 import { type Lang, nextLang, t } from './i18n'
+import type { DiceRollInput } from './scene/TabletopEngine'
+
+const LazyTabletopCanvas = lazy(() =>
+  import('./components/TabletopCanvas').then((m) => ({ default: m.TabletopCanvas })),
+)
+
+const QUICK_HUD_REACTIONS: Array<{
+  kind: ReactionKind
+  icon: UiIconName
+  labelKey: 'reaction.wave' | 'reaction.celebrate' | 'reaction.ouch' | 'reaction.gg'
+}> = [
+  { kind: 'wave', icon: 'users', labelKey: 'reaction.wave' },
+  { kind: 'celebrate', icon: 'cash', labelKey: 'reaction.celebrate' },
+  { kind: 'ouch', icon: 'pay', labelKey: 'reaction.ouch' },
+  { kind: 'gg', icon: 'win', labelKey: 'reaction.gg' },
+]
+
+function syncRoomQuery(code: string | null): void {
+  if (typeof window === 'undefined') return
+  const url = new URL(window.location.href)
+  if (code) {
+    url.searchParams.set('room', code.toUpperCase())
+  } else {
+    url.searchParams.delete('room')
+  }
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash)
+}
 
 const DEFAULT_SEATS: Seat[] = [
   { kind: 'human', name: 'Bạn', difficulty: 'normal' },
@@ -20,74 +67,338 @@ const DEFAULT_SEATS: Seat[] = [
   { kind: 'bot', name: 'Bot 3', difficulty: 'normal' },
 ]
 
-function playBeep(muted: boolean) {
-  if (muted) return
-  try {
-    const AudioCtx = window.AudioContext
-    if (!AudioCtx) return
-    const ctx = new AudioCtx()
-    const osc = ctx.createOscillator()
-    const gain = ctx.createGain()
-    osc.frequency.value = 520
-    gain.gain.value = 0.03
-    osc.connect(gain)
-    gain.connect(ctx.destination)
-    osc.start()
-    osc.stop(ctx.currentTime + 0.05)
-  } catch {
-    // Audio playback is optional.
-  }
-}
-
 export function App() {
+  const initialRoomCode = useMemo(() => parseRoomCodeFromSearch(window.location.search), [])
   const [lang, setLang] = useState<Lang>('vi')
   const [muted, setMuted] = useState(false)
+  const [environment, setEnvironment] = useState<EnvironmentId>(DEFAULT_ENVIRONMENT)
+  const [lobbyMode, setLobbyMode] = useState<LobbyMode>(initialRoomCode ? 'online' : 'local')
   const [seats, setSeats] = useState<Seat[]>(DEFAULT_SEATS)
   const [settings, setSettings] = useState<Settings>({ ...classicMode.settings })
   const [game, setGame] = useState<Game | null>(null)
   const [logs, setLogs] = useState<LogEntry[]>([])
+  const [banner, setBanner] = useState<LogEntry | null>(null)
+  const [reactions, setReactions] = useState<SeatReaction[]>([])
+  const [chatMessages, setChatMessages] = useState<ChatEntry[]>([])
+  const [chatUnread, setChatUnread] = useState(0)
+  const [chatOpen, setChatOpen] = useState(false)
+  const [copiedCode, setCopiedCode] = useState(false)
+  const [p2pSnap, setP2pSnap] = useState<P2pRoomSnapshot | null>(null)
   const [diceKey, setDiceKey] = useState(0)
+  const [diceRoll, setDiceRoll] = useState<DiceRollInput | null>(null)
+  const [rollChargePower, setRollChargePower] = useState(0)
+  const [lastMoved, setLastMoved] = useState<MoveAnimation | null>(null)
   const [manageOpen, setManageOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [selectedTile, setSelectedTile] = useState<TileIndex | null>(null)
   const [activeCard, setActiveCard] = useState<Card | null>(null)
   const logSeq = useRef(0)
+  const chatSeq = useRef(0)
+  const reactionSeq = useRef(0)
+  const moveSeq = useRef(0)
+  const rollSeq = useRef(0)
+  const pendingRollPower = useRef(0.6)
+  const reactionTimers = useRef<number[]>([])
+  const p2pRef = useRef<P2pRoomClient | null>(null)
+  const chatOpenRef = useRef(chatOpen)
+  const myPlayerIdRef = useRef<PlayerId | null>(null)
+  const lobbyModeRef = useRef<LobbyMode>(lobbyMode)
+  const p2pRoomActiveRef = useRef(false)
+  const appendEventsRef = useRef<(prevGame: Game, nextGame: Game, events: GameEvent[]) => void>(
+    () => {},
+  )
+
+  chatOpenRef.current = chatOpen
+  lobbyModeRef.current = lobbyMode
+  myPlayerIdRef.current = p2pSnap?.myPlayerId ?? null
+  p2pRoomActiveRef.current = Boolean(
+    lobbyMode === 'online' && p2pSnap && p2pSnap.roomCode !== '' && p2pSnap.status !== 'idle',
+  )
+
+  const isOnline = lobbyMode === 'online' && p2pSnap !== null && p2pSnap.roomCode !== ''
+
+  const pushTimedReactions = useCallback((items: SeatReaction[]) => {
+    if (items.length === 0) return
+    setReactions((prev) => [...prev, ...items])
+    const ids = new Set(items.map((r) => r.id))
+    const timerId = window.setTimeout(() => {
+      setReactions((prev) => prev.filter((r) => !ids.has(r.id)))
+    }, 2500)
+    reactionTimers.current.push(timerId)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      for (const id of reactionTimers.current) window.clearTimeout(id)
+      reactionTimers.current = []
+      p2pRef.current?.destroy()
+      p2pRef.current = null
+    }
+  }, [])
 
   const humanIds = useMemo(() => {
     const s = new Set<PlayerId>()
+    if (isOnline && p2pSnap) {
+      if (p2pSnap.myPlayerId !== null) s.add(p2pSnap.myPlayerId)
+      return s
+    }
     seats.forEach((seat, idx) => {
       if (seat.kind === 'human') s.add(idx)
     })
     return s
-  }, [seats])
+  }, [isOnline, p2pSnap, seats])
+
+  const resetMatchUiState = useCallback(() => {
+    for (const id of reactionTimers.current) window.clearTimeout(id)
+    reactionTimers.current = []
+    logSeq.current = 0
+    setLogs([])
+    setBanner(null)
+    setReactions([])
+    setLastMoved(null)
+    setDiceRoll(null)
+    setRollChargePower(0)
+    setActiveCard(null)
+    setManageOpen(false)
+    setHistoryOpen(false)
+    setSelectedTile(null)
+  }, [])
 
   const appendEvents = useCallback(
-    (nextGame: Game, events: GameEvent[]) => {
+    (prevGame: Game, nextGame: Game, events: GameEvent[]) => {
       const additions: LogEntry[] = []
+      const byIndex: Array<LogEntry | null> = []
+
       for (const ev of events) {
         logSeq.current += 1
         const rendered = renderEvent(nextGame, ev, lang)
-        additions.push({ id: `e-${logSeq.current}`, ...rendered })
+        if (rendered.text === '') {
+          byIndex.push(null)
+        } else {
+          const entry: LogEntry = { id: `e-${logSeq.current}`, ...rendered }
+          additions.push(entry)
+          byIndex.push(entry)
+        }
         if (ev.type === 'diceRolled') {
           setDiceKey((k) => k + 1)
-          playBeep(muted)
+          rollSeq.current += 1
+          setDiceRoll({
+            values: ev.dice,
+            power: pendingRollPower.current,
+            seq: rollSeq.current,
+          })
+          pendingRollPower.current = 0.6
         }
+        // Only local human-drawn cards trigger the tactile peel-to-reveal modal so bots/remotes keep the game moving.
         if (ev.type === 'cardDrawn') {
-          const found = nextGame.decks.find((c) => c.id === ev.card)
-          if (found) setActiveCard(found)
+          const localIds =
+            p2pRoomActiveRef.current && myPlayerIdRef.current !== null
+              ? new Set([myPlayerIdRef.current])
+              : humanIds
+          if (localIds.has(ev.player)) {
+            const found = nextGame.decks.find((c) => c.id === ev.card)
+            if (found) setActiveCard(found)
+          }
+        }
+        if (ev.type === 'moved') {
+          moveSeq.current += 1
+          setLastMoved({
+            player: ev.player,
+            from: ev.from,
+            to: ev.to,
+            direct: false,
+            seq: moveSeq.current,
+          })
+        }
+        if (ev.type === 'jailed') {
+          const prevPos = prevGame.state.players[ev.player]?.pos ?? 0
+          const nextPos = nextGame.state.players[ev.player]?.pos ?? prevPos
+          if (prevPos !== nextPos) {
+            moveSeq.current += 1
+            setLastMoved({
+              player: ev.player,
+              from: prevPos,
+              to: nextPos,
+              direct: true,
+              seq: moveSeq.current,
+            })
+          }
         }
       }
+
       if (additions.length > 0) {
-        setLogs((prev) => [...additions.reverse(), ...prev].slice(0, 60))
+        setLogs((prev) => [...additions.reverse(), ...prev].slice(0, 80))
       }
+
+      const headlineIdx = pickHeadlineIndex(events)
+      if (headlineIdx >= 0) {
+        const picked = byIndex[headlineIdx]
+        if (picked) setBanner(picked)
+      }
+
+      const newReactions = extractReactions(events, reactionSeq.current)
+      if (newReactions.length > 0) {
+        reactionSeq.current += newReactions.length
+        pushTimedReactions(newReactions)
+      }
+
+      const sfx = soundForEvents(events)
+      if (sfx) playSound(sfx, muted)
     },
-    [lang, muted],
+    [lang, muted, humanIds, pushTimedReactions],
   )
 
+  appendEventsRef.current = appendEvents
+
+  const ensureP2pClient = useCallback((): P2pRoomClient => {
+    if (p2pRef.current) return p2pRef.current
+    const client = new P2pRoomClient({
+      onSnapshot: (snap) => {
+        setP2pSnap(snap)
+      },
+      onGameState: (nextGame) => {
+        setGame((prev) => {
+          if (!prev) resetMatchUiState()
+          return nextGame
+        })
+      },
+      onReturnToLobby: () => {
+        setGame(null)
+        resetMatchUiState()
+      },
+      onEvents: (events, prevGame, nextGame) => {
+        if (prevGame) {
+          appendEventsRef.current(prevGame, nextGame, events)
+        }
+      },
+      onChat: (payload) => {
+        chatSeq.current += 1
+        setChatMessages((prev) =>
+          [
+            ...prev,
+            {
+              id: `c-${chatSeq.current}`,
+              from: payload.from ?? 'Player',
+              text: payload.text,
+              ts: payload.ts,
+            },
+          ].slice(-120),
+        )
+        if (!chatOpenRef.current) {
+          setChatUnread((n) => n + 1)
+        }
+      },
+      onReaction: (payload) => {
+        if (payload.playerId === null) return
+        reactionSeq.current += 1
+        pushTimedReactions([
+          {
+            id: `r-net-${reactionSeq.current}`,
+            player: payload.playerId,
+            kind: payload.kind,
+          },
+        ])
+      },
+    })
+    p2pRef.current = client
+    return client
+  }, [resetMatchUiState, pushTimedReactions])
+
+  // Sync host bot configuration whenever seats change in lobby
+  useEffect(() => {
+    if (lobbyMode === 'online' && p2pSnap?.isHost && p2pRef.current) {
+      p2pRef.current.setBotConfig(seats)
+    }
+  }, [lobbyMode, p2pSnap?.isHost, seats])
+
+  const handleModeChange = useCallback((nextMode: LobbyMode) => {
+    if (nextMode === 'local' && p2pRef.current) {
+      p2pRef.current.leaveRoom()
+      syncRoomQuery(null)
+      setChatMessages([])
+      setChatUnread(0)
+    }
+    setLobbyMode(nextMode)
+  }, [])
+
+  const handleCreateRoom = useCallback(
+    (name: string) => {
+      const client = ensureP2pClient()
+      setChatMessages([])
+      setChatUnread(0)
+      client.setBotConfig(seats)
+      void client.createRoom(name).then((code) => {
+        syncRoomQuery(code)
+      })
+    },
+    [ensureP2pClient, seats],
+  )
+
+  const handleJoinRoom = useCallback(
+    (name: string, code: string) => {
+      const client = ensureP2pClient()
+      setChatMessages([])
+      setChatUnread(0)
+      void client.joinRoom(name, code).then((ok) => {
+        if (ok) syncRoomQuery(code)
+      })
+    },
+    [ensureP2pClient],
+  )
+
+  const handleLeaveRoom = useCallback(() => {
+    p2pRef.current?.leaveRoom()
+    syncRoomQuery(null)
+    setGame(null)
+    setChatMessages([])
+    setChatUnread(0)
+    setChatOpen(false)
+    resetMatchUiState()
+  }, [resetMatchUiState])
+
+  const handleKickPeer = useCallback((peerId: string) => {
+    p2pRef.current?.kickPeer(peerId)
+  }, [])
+
+  const handleSendChat = useCallback((text: string) => {
+    p2pRef.current?.sendChat(text)
+  }, [])
+
+  const handleSendReaction = useCallback((kind: ReactionKind) => {
+    p2pRef.current?.sendReaction(kind)
+  }, [])
+
+  const handleOpenChat = useCallback(() => {
+    setChatOpen(true)
+    setChatUnread(0)
+  }, [])
+
+  const handleCopyHeaderInvite = useCallback(async () => {
+    if (!p2pSnap?.roomCode) return
+    const url = buildInviteUrl(window.location.origin, window.location.pathname, p2pSnap.roomCode)
+    try {
+      await navigator.clipboard.writeText(url)
+    } catch {
+      // ignore clipboard errors
+    }
+    playSound('click', muted)
+    setCopiedCode(true)
+    window.setTimeout(() => setCopiedCode(false), 1600)
+  }, [p2pSnap?.roomCode, muted])
+
   const runCommand = useCallback(
-    (cmd: Command) => {
+    (cmd: Command, meta?: { rollPower?: number }) => {
+      if (meta?.rollPower !== undefined) {
+        pendingRollPower.current = meta.rollPower
+      }
+      if (p2pRoomActiveRef.current && p2pRef.current) {
+        p2pRef.current.sendCommand(cmd)
+        return
+      }
       setGame((current) => {
         if (!current) return current
         const step = applyCommand(current, cmd)
-        appendEvents(step.game, step.events)
+        appendEvents(current, step.game, step.events)
         return step.game
       })
     },
@@ -96,35 +407,52 @@ export function App() {
 
   const startGame = useCallback(() => {
     const seed = Math.floor(Math.random() * 0x7fffffff)
+    resetMatchUiState()
+    if (lobbyMode === 'online' && p2pSnap?.isHost && p2pRef.current) {
+      p2pRef.current.startMatch(seats, settings, seed)
+      return
+    }
     const { game: created } = startLocalGame(seats, settings, seed)
-    logSeq.current = 0
-    setLogs([])
-    setActiveCard(null)
-    setManageOpen(false)
     setGame(created)
-  }, [seats, settings])
+  }, [lobbyMode, p2pSnap?.isHost, seats, settings, resetMatchUiState])
 
-  // Drive bot turns automatically.
+  const handleBackToLobby = useCallback(() => {
+    if (p2pRoomActiveRef.current && p2pRef.current) {
+      p2pRef.current.returnToLobby()
+    }
+    setGame(null)
+    resetMatchUiState()
+  }, [resetMatchUiState])
+
+  // Drive bot turns automatically (only locally or on the P2P host).
   useEffect(() => {
     if (!game || game.state.winner !== null || activeCard !== null) return
+    if (isOnline && !p2pSnap?.isHost) return
     const actor = nextActor(game)
     if (actor === null) return
-    const seat = seats[actor]
-    if (seat?.kind !== 'bot') return
+
+    const player = game.state.players[actor]
+    if (!player?.isBot) return
+
+    const botConfigs = seats.filter((s) => s.kind === 'bot')
+    const botIdx = game.state.players.slice(0, actor).filter((p) => p.isBot).length
+    const difficulty: BotDifficulty = isOnline
+      ? (botConfigs[botIdx]?.difficulty ?? 'normal')
+      : (seats[actor]?.difficulty ?? 'normal')
 
     let cancelled = false
-    const timer = window.setTimeout(async () => {
-      const cmd = await botMove(game, actor, seat.difficulty)
+    const timer = window.setTimeout(() => {
+      const cmd = botMove(game, actor, difficulty)
       if (!cancelled && cmd) {
-        runCommand(cmd)
+        runCommand(cmd, cmd.type === 'roll' ? { rollPower: 0.65 } : undefined)
       }
-    }, 420)
+    }, 620)
 
     return () => {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [game, seats, activeCard, runCommand])
+  }, [game, seats, activeCard, isOnline, p2pSnap?.isHost, runCommand])
 
   const activeHuman = useMemo(() => {
     if (!game) return null
@@ -145,74 +473,356 @@ export function App() {
     return movesFor(game, activeHuman)
   }, [game, activeHuman])
 
+  const handleDiceTrayClick = useCallback(() => {
+    if (!game || activeHuman === null) return
+    const rollMove = legal.find((m) => m.type === 'roll')
+    if (rollMove) {
+      playSound('click', muted)
+      runCommand(rollMove, { rollPower: 0.72 })
+    }
+  }, [game, activeHuman, legal, muted, runCommand])
+
   const activeAuction = game ? openAuction(game) : null
+  const auctionViewer = useMemo(() => {
+    if (!activeAuction) return null
+    if (activeHuman !== null && activeAuction.eligible.includes(activeHuman)) return activeHuman
+    for (const id of humanIds) {
+      if (activeAuction.eligible.includes(id)) return id
+    }
+    return null
+  }, [activeAuction, activeHuman, humanIds])
   const activeDebt = useMemo(() => {
     if (!game || activeHuman === null) return null
     const p = pendingFor(game, activeHuman)
     return p?.kind === 'debt' ? p : null
   }, [game, activeHuman])
 
+  // Notify player gently when it becomes their turn online.
+  const prevActiveHumanRef = useRef<PlayerId | null>(null)
+  useEffect(() => {
+    if (!game || game.state.winner !== null || !isOnline) {
+      document.title = 'ANTITRUST'
+      prevActiveHumanRef.current = activeHuman
+      return
+    }
+    if (activeHuman !== null) {
+      document.title = `• ${t(lang, 'p2p.yourTurn')} — Antitrust`
+      if (prevActiveHumanRef.current === null) {
+        playSound('turn', muted)
+      }
+    } else {
+      document.title = 'ANTITRUST'
+    }
+    prevActiveHumanRef.current = activeHuman
+  }, [game, isOnline, activeHuman, lang, muted])
+
+  const { leftPlayers, rightPlayers } = useMemo(() => {
+    if (!game) return { leftPlayers: [], rightPlayers: [] }
+    const all = game.state.players
+    const split = Math.ceil(all.length / 2)
+    return {
+      leftPlayers: all.slice(0, split),
+      rightPlayers: all.slice(split),
+    }
+  }, [game])
+
   return (
-    <div className="flex min-h-full flex-col bg-ink text-slate-100">
-      <header className="flex items-center justify-between border-b border-line bg-ink-deep/90 px-4 py-3">
-        <div className="flex items-center gap-3">
-          <span className="text-base font-bold tracking-[0.18em] text-gold-bright">ANTITRUST</span>
-          <span className="hidden text-xs text-muted sm:inline">{t(lang, 'app.tagline')}</span>
+    <div className={`relative flex min-h-dvh flex-col text-ink ${game ? 'overflow-hidden' : ''}`}>
+      {!game && <EnvironmentScene environment={environment} />}
+
+      {/* Full-viewport interactive 3D tabletop during active match */}
+      {game && (
+        <div className="fixed inset-0 z-0">
+          <Suspense
+            fallback={
+              <div className="flex h-full w-full items-center justify-center bg-grass text-sm font-bold text-felt">
+                <span className="paper-card rounded-2xl px-4 py-2">
+                  {t(lang, 'tabletop.loading')}
+                </span>
+              </div>
+            }
+          >
+            <LazyTabletopCanvas
+              game={game}
+              lang={lang}
+              environment={environment}
+              muted={muted}
+              banner={banner}
+              logCount={logs.length}
+              diceKey={diceKey}
+              lastMoved={lastMoved}
+              diceRoll={diceRoll}
+              rollChargePower={rollChargePower}
+              onOpenHistory={() => setHistoryOpen(true)}
+              onSelectTile={setSelectedTile}
+              onDiceTrayClick={handleDiceTrayClick}
+            />
+          </Suspense>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setMuted((m) => !m)}
-            className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-gold-bright"
-          >
-            {t(lang, muted ? 'app.unmute' : 'app.mute')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setLang((l) => nextLang(l))}
-            className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-gold-bright hover:border-gold-bright"
-          >
-            {lang.toUpperCase()}
-          </button>
-          {game && (
+      )}
+
+      {/* Top compact pill header */}
+      <header className="pointer-events-none fixed inset-x-0 top-0 z-30 px-2.5 pt-2.5 sm:px-4">
+        <div className="pointer-events-auto mx-auto flex h-11 max-w-[1380px] flex-nowrap items-center justify-between gap-2 rounded-2xl border-2 border-ink bg-paper/95 px-2.5 shadow-[0_3px_0_#b59268] backdrop-blur-sm sm:px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 border-ink bg-coral text-ink">
+              <UiIcon name="dice" className="h-4 w-4" />
+            </span>
+            <span
+              className={`font-display text-base font-extrabold tracking-wide text-ink ${
+                game ? 'hidden sm:inline' : 'inline'
+              }`}
+            >
+              Antitrust
+            </span>
+            {isOnline && p2pSnap?.roomCode && (
+              <button
+                type="button"
+                onClick={() => void handleCopyHeaderInvite()}
+                className={`tnum items-center gap-1 rounded-full border border-ink/40 bg-gold-bright/70 px-2 py-0.5 text-[11px] font-extrabold tracking-wider text-ink hover:bg-gold-bright ${
+                  game ? 'hidden sm:inline-flex' : 'inline-flex'
+                }`}
+                title={t(lang, 'p2p.copyInvite')}
+              >
+                <UiIcon name={copiedCode ? 'check' : 'copy'} className="h-3 w-3" />
+                <span>#{p2pSnap.roomCode}</span>
+              </button>
+            )}
+            {!game && !isOnline && (
+              <span className="hidden text-xs font-medium text-ink-soft md:inline">
+                {t(lang, 'app.tagline')}
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {isOnline && (
+              <button
+                type="button"
+                aria-label={t(lang, 'chat.open')}
+                onClick={handleOpenChat}
+                className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 whitespace-nowrap px-2 py-1 text-xs sm:px-2.5"
+              >
+                <UiIcon name="chat" className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t(lang, 'chat.open')}</span>
+                {chatUnread > 0 && (
+                  <span className="tnum rounded-full bg-coral px-1.5 py-[1px] text-[10px] font-extrabold text-ink">
+                    {chatUnread}
+                  </span>
+                )}
+              </button>
+            )}
+            {game && (
+              <button
+                type="button"
+                aria-label={t(lang, 'history.open')}
+                onClick={() => setHistoryOpen(true)}
+                className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 whitespace-nowrap px-2 py-1 text-xs sm:px-2.5"
+              >
+                <UiIcon name="history" className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t(lang, 'history.open')}</span>
+                {logs.length > 0 && (
+                  <span className="tnum rounded-full bg-felt px-1.5 py-[1px] text-[10px] font-extrabold text-paper">
+                    {logs.length}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setGame(null)}
-              className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-gold-bright"
+              onClick={() => setMuted((m) => !m)}
+              className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 whitespace-nowrap px-2 py-1 text-xs sm:px-2.5"
+              aria-label={t(lang, muted ? 'app.unmute' : 'app.mute')}
             >
-              {t(lang, 'gameover.back')}
+              <UiIcon name={muted ? 'volumeOff' : 'volumeOn'} className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{t(lang, muted ? 'app.unmute' : 'app.mute')}</span>
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => setLang((l) => nextLang(l))}
+              className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 whitespace-nowrap px-2 py-1 text-xs sm:px-2.5"
+            >
+              <UiIcon name="globe" className="h-3.5 w-3.5" />
+              <span>{lang.toUpperCase()}</span>
+            </button>
+            {game && (
+              <button
+                type="button"
+                onClick={handleBackToLobby}
+                className="btn-tactile btn-tactile-neutral whitespace-nowrap px-2 py-1 text-[11px] sm:px-2.5 sm:text-xs"
+              >
+                {t(lang, 'gameover.back')}
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
-      <main className="flex flex-1 flex-col">
-        {!game ? (
+      {/* Lobby View */}
+      {!game && (
+        <main className="flex flex-1 flex-col pt-16">
           <Lobby
             lang={lang}
             seats={seats}
             settings={settings}
+            environment={environment}
+            muted={muted}
+            mode={lobbyMode}
+            initialJoinCode={initialRoomCode ?? ''}
+            p2p={p2pSnap}
+            onModeChange={handleModeChange}
+            onCreateRoom={handleCreateRoom}
+            onJoinRoom={handleJoinRoom}
+            onLeaveRoom={handleLeaveRoom}
+            onKickPeer={handleKickPeer}
+            onOpenChat={handleOpenChat}
+            chatUnread={chatUnread}
             onSeatsChange={setSeats}
             onSettingsChange={setSettings}
+            onEnvironmentChange={setEnvironment}
             onStart={startGame}
           />
-        ) : (
-          <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4 lg:flex-row lg:items-start">
-            <div className="flex flex-1 flex-col gap-3">
-              <Board game={game} lang={lang} logs={logs} diceKey={diceKey} />
+        </main>
+      )}
+
+      {/* Floating Active-Game HUD overlays (click-through to 3D canvas outside cards) */}
+      {game && (
+        <>
+          {/* Mobile horizontal seat strip */}
+          <div className="pointer-events-none fixed inset-x-0 top-16 z-20 px-3 lg:hidden">
+            <div className="pointer-events-auto">
+              <TableSeats
+                game={game}
+                players={game.state.players}
+                lang={lang}
+                humanIds={humanIds}
+                hostPlayerId={isOnline ? (p2pSnap?.hostPlayerId ?? null) : null}
+                reactions={reactions}
+                layout="strip"
+              />
+            </div>
+          </div>
+
+          {/* Desktop left seat rail */}
+          <aside className="pointer-events-none fixed top-16 left-4 z-20 hidden max-h-[calc(100dvh-96px)] w-[216px] overflow-y-auto pr-0.5 lg:block">
+            <div className="pointer-events-auto pt-1 pb-2">
+              <TableSeats
+                game={game}
+                players={leftPlayers}
+                lang={lang}
+                humanIds={humanIds}
+                hostPlayerId={isOnline ? (p2pSnap?.hostPlayerId ?? null) : null}
+                reactions={reactions}
+                layout="rail"
+              />
+            </div>
+          </aside>
+
+          {/* Desktop right seat rail */}
+          <aside className="pointer-events-none fixed top-16 right-4 z-20 hidden max-h-[calc(100dvh-260px)] w-[216px] overflow-y-auto pl-0.5 lg:block">
+            <div className="pointer-events-auto pt-1 pb-2">
+              <TableSeats
+                game={game}
+                players={rightPlayers}
+                lang={lang}
+                humanIds={humanIds}
+                hostPlayerId={isOnline ? (p2pSnap?.hostPlayerId ?? null) : null}
+                reactions={reactions}
+                layout="rail"
+              />
+            </div>
+          </aside>
+
+          {/* Bottom-center compact event banner + one-tap reactions + tactile ActionBar */}
+          <div className="pointer-events-none fixed inset-x-0 bottom-3 z-20 flex flex-col items-center gap-2 px-3 sm:bottom-4">
+            {isOnline && p2pSnap && !p2pSnap.isHost && !p2pSnap.hostPresent && (
+              <div className="pointer-events-auto flex items-center gap-2 rounded-full border-2 border-debt-dark bg-paper px-3 py-1 text-xs font-bold text-debt shadow-[0_3px_0_#991b1b]">
+                <span>{t(lang, 'p2p.hostDisconnected')}</span>
+                <button
+                  type="button"
+                  onClick={handleLeaveRoom}
+                  className="btn-tactile btn-tactile-danger px-2 py-0.5 text-[11px]"
+                >
+                  {t(lang, 'p2p.leaveRoom')}
+                </button>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              <div
+                key={banner?.id ?? 'empty'}
+                className="banner-in pointer-events-auto flex max-w-[440px] items-center gap-2 rounded-full border-2 border-ink bg-paper/95 px-3 py-1 text-xs font-semibold text-ink shadow-[0_3px_0_#b59268]"
+              >
+                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-ink/25 bg-paper-warm text-felt">
+                  <UiIcon name={banner?.icon ?? 'info'} className="h-3.5 w-3.5" />
+                </span>
+                <span className="line-clamp-1">
+                  {banner ? banner.text : t(lang, 'log.started')}
+                </span>
+              </div>
+
+              {isOnline && (
+                <div className="pointer-events-auto flex items-center gap-1 rounded-full border-2 border-ink bg-paper/95 px-1.5 py-0.5 shadow-[0_3px_0_#b59268]">
+                  {QUICK_HUD_REACTIONS.map((item) => (
+                    <button
+                      key={item.kind}
+                      type="button"
+                      aria-label={t(lang, item.labelKey)}
+                      title={t(lang, item.labelKey)}
+                      onClick={() => handleSendReaction(item.kind)}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-full text-felt transition hover:bg-grass active:scale-90"
+                    >
+                      <UiIcon name={item.icon} className="h-3.5 w-3.5" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="pointer-events-auto">
               <ActionBar
                 game={game}
                 moves={legal}
                 me={activeHuman}
                 lang={lang}
+                muted={muted}
                 onCommand={runCommand}
+                onRollChargeChange={setRollChargePower}
                 onOpenManage={() => setManageOpen(true)}
               />
             </div>
-            <PlayerPanel game={game} lang={lang} humanIds={humanIds} />
           </div>
-        )}
-      </main>
+        </>
+      )}
+
+      {game && selectedTile !== null && (
+        <DeedPopover
+          game={game}
+          tileIndex={selectedTile}
+          lang={lang}
+          onClose={() => setSelectedTile(null)}
+        />
+      )}
+
+      {game && (
+        <HistoryDrawer
+          open={historyOpen}
+          logs={logs}
+          lang={lang}
+          onClose={() => setHistoryOpen(false)}
+        />
+      )}
+
+      {isOnline && (
+        <ChatDrawer
+          open={chatOpen}
+          messages={chatMessages}
+          lang={lang}
+          onSendChat={handleSendChat}
+          onSendReaction={handleSendReaction}
+          onClose={() => setChatOpen(false)}
+        />
+      )}
 
       {game && manageOpen && activeHuman !== null && (
         <ManageModal
@@ -224,11 +834,12 @@ export function App() {
         />
       )}
 
-      {game && activeAuction && activeHuman !== null && (
+      {game && activeAuction && auctionViewer !== null && (
         <AuctionModal
+          key={activeAuction.id}
           game={game}
           auction={activeAuction}
-          player={activeHuman}
+          player={auctionViewer}
           lang={lang}
           onCommand={runCommand}
         />
@@ -239,15 +850,21 @@ export function App() {
       )}
 
       {activeCard && (
-        <CardModal card={activeCard} lang={lang} onClose={() => setActiveCard(null)} />
+        <CardPeelModal
+          card={activeCard}
+          lang={lang}
+          muted={muted}
+          onClose={() => setActiveCard(null)}
+        />
       )}
 
       {game && game.state.winner !== null && (
         <GameOverModal
           game={game}
           lang={lang}
+          canPlayAgain={!isOnline || Boolean(p2pSnap?.isHost)}
           onPlayAgain={startGame}
-          onBackToLobby={() => setGame(null)}
+          onBackToLobby={handleBackToLobby}
         />
       )}
     </div>

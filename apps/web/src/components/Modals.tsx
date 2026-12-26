@@ -1,10 +1,10 @@
-import type { Card } from '@antitrust/content'
 import type { Command, Game, Pending, PlayerId } from '@antitrust/engine'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { formatMoney } from '../game/money'
 import { houseRefund, listManagedTiles, unmortgageCost } from '../game/tileActions'
 import type { Lang, TKey } from '../i18n'
 import { pickText, t } from '../i18n'
+import { PawnSvg, UiIcon } from './SvgIcons'
 
 interface ManageModalProps {
   game: Game
@@ -17,52 +17,103 @@ interface ManageModalProps {
 export function ManageModal({ game, player, lang, onCommand, onClose }: ManageModalProps) {
   const tiles = listManagedTiles(game, player)
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-ink-deep/80 p-4 backdrop-blur-sm">
-      <div className="pop-in flex max-h-[85vh] w-full max-w-2xl flex-col gap-3 rounded-2xl border border-line bg-surface p-5 shadow-2xl">
-        <div className="flex items-center justify-between">
-          <h3 className="text-lg font-semibold text-slate-100">{t(lang, 'manage.title')}</h3>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="manage-modal-title"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
+    >
+      <div className="pop-in paper-card flex max-h-[85vh] w-full max-w-2xl flex-col gap-3 rounded-2xl p-5">
+        <div className="flex items-center justify-between border-b-2 border-line pb-3">
+          <div className="flex items-center gap-2">
+            <UiIcon name="house" className="h-5 w-5 text-felt" />
+            <h3 id="manage-modal-title" className="font-display text-lg font-extrabold text-ink">
+              {t(lang, 'manage.title')}
+            </h3>
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-line bg-raised px-3 py-1 text-xs font-medium text-slate-200 hover:border-gold-bright"
+            className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 px-3 py-1 text-xs"
           >
+            <UiIcon name="close" className="h-3.5 w-3.5" />
             {t(lang, 'manage.close')}
           </button>
         </div>
 
         <div className="flex flex-col gap-2 overflow-y-auto pr-1">
           {tiles.length === 0 ? (
-            <div className="py-8 text-center text-sm text-muted">{t(lang, 'debt.noAssets')}</div>
+            <div className="py-8 text-center text-sm font-medium text-ink-soft">
+              {t(lang, 'debt.noAssets')}
+            </div>
           ) : (
             tiles.map(({ tileIndex, checks }) => {
               const tile = game.board.tiles[tileIndex]
               const st = game.state.tiles[tileIndex]
               if (!tile || !st) return null
               const color =
-                'group' in tile ? (game.board.groups[tile.group]?.color ?? '#475569') : '#475569'
+                'group' in tile ? (game.board.groups[tile.group]?.color ?? '#64748b') : '#64748b'
               return (
                 <div
                   key={tileIndex}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-raised p-3"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-line bg-white/85 p-3"
                 >
                   <div className="flex items-center gap-2.5">
-                    <span className="h-8 w-2 rounded-full" style={{ backgroundColor: color }} />
+                    <span
+                      className="h-10 w-2.5 rounded-full border border-ink/40"
+                      style={{ backgroundColor: color }}
+                    />
                     <div>
-                      <div className="text-sm font-semibold text-slate-100">
-                        {pickText(tile.name, lang)}
+                      <div className="flex flex-wrap items-center gap-1.5 text-sm font-extrabold text-ink">
+                        <span>{pickText(tile.name, lang)}</span>
                         {st.mortgaged && (
-                          <span className="ml-2 rounded bg-debt/20 px-1.5 py-0.5 text-[10px] text-debt">
+                          <span className="rounded-full border border-debt/40 bg-debt/15 px-2 py-0.5 text-[10px] font-bold text-debt">
                             {t(lang, 'board.mortgaged')}
                           </span>
                         )}
                       </div>
-                      <div className="tnum text-[11px] text-muted">
-                        {tile.kind === 'property'
-                          ? `${t(lang, 'manage.houseCost', { amount: formatMoney(tile.houseCost, lang) })} · ${t(lang, 'manage.refund', { amount: formatMoney(houseRefund(tile.houseCost), lang) })} · ${st.houses === 5 ? t(lang, 'board.hotel') : t(lang, 'board.houses', { n: st.houses })}`
-                          : 'price' in tile
-                            ? `${t(lang, 'manage.mortgageValue', { amount: formatMoney(Math.floor(tile.price / 2), lang) })} · ${t(lang, 'manage.unmortgageCost', { amount: formatMoney(unmortgageCost(tile.price), lang) })}`
-                            : null}
+                      <div className="tnum mt-1 flex flex-wrap gap-1.5 text-[11px] font-semibold text-ink-soft">
+                        {tile.kind === 'property' ? (
+                          <>
+                            <span className="rounded-md bg-paper-warm px-1.5 py-0.5">
+                              {t(lang, 'manage.houseCost', {
+                                amount: formatMoney(tile.houseCost, lang),
+                              })}
+                            </span>
+                            <span className="rounded-md bg-paper-warm px-1.5 py-0.5">
+                              {t(lang, 'manage.refund', {
+                                amount: formatMoney(houseRefund(tile.houseCost), lang),
+                              })}
+                            </span>
+                            <span className="rounded-md bg-grass px-1.5 py-0.5 text-felt">
+                              {st.houses === 5
+                                ? t(lang, 'board.hotel')
+                                : t(lang, 'board.houses', { n: st.houses })}
+                            </span>
+                          </>
+                        ) : 'price' in tile ? (
+                          <>
+                            <span className="rounded-md bg-paper-warm px-1.5 py-0.5">
+                              {t(lang, 'manage.mortgageValue', {
+                                amount: formatMoney(Math.floor(tile.price / 2), lang),
+                              })}
+                            </span>
+                            <span className="rounded-md bg-paper-warm px-1.5 py-0.5">
+                              {t(lang, 'manage.unmortgageCost', {
+                                amount: formatMoney(unmortgageCost(tile.price), lang),
+                              })}
+                            </span>
+                          </>
+                        ) : null}
                       </div>
                     </div>
                   </div>
@@ -78,7 +129,7 @@ export function ManageModal({ game, player, lang, onCommand, onClose }: ManageMo
                               : undefined
                           }
                           onClick={() => onCommand({ type: 'build', player, tile: tileIndex })}
-                          className="rounded-lg bg-felt px-2.5 py-1 text-xs font-medium text-white disabled:opacity-35"
+                          className="btn-tactile btn-tactile-felt px-2.5 py-1 text-xs"
                         >
                           {t(lang, 'manage.build')}
                         </button>
@@ -91,7 +142,7 @@ export function ManageModal({ game, player, lang, onCommand, onClose }: ManageMo
                               : undefined
                           }
                           onClick={() => onCommand({ type: 'sellHouses', player, tile: tileIndex })}
-                          className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-slate-200 disabled:opacity-35"
+                          className="btn-tactile btn-tactile-neutral px-2.5 py-1 text-xs"
                         >
                           {t(lang, 'manage.sell')}
                         </button>
@@ -107,7 +158,7 @@ export function ManageModal({ game, player, lang, onCommand, onClose }: ManageMo
                             : undefined
                         }
                         onClick={() => onCommand({ type: 'unmortgage', player, tile: tileIndex })}
-                        className="rounded-lg border border-gold/50 bg-gold/20 px-2.5 py-1 text-xs font-medium text-gold-bright disabled:opacity-35"
+                        className="btn-tactile btn-tactile-primary px-2.5 py-1 text-xs"
                       >
                         {t(lang, 'manage.unmortgage')}
                       </button>
@@ -121,7 +172,7 @@ export function ManageModal({ game, player, lang, onCommand, onClose }: ManageMo
                             : undefined
                         }
                         onClick={() => onCommand({ type: 'mortgage', player, tile: tileIndex })}
-                        className="rounded-lg border border-debt/40 bg-debt/15 px-2.5 py-1 text-xs font-medium text-debt disabled:opacity-35"
+                        className="btn-tactile btn-tactile-danger px-2.5 py-1 text-xs"
                       >
                         {t(lang, 'manage.mortgage')}
                       </button>
@@ -153,27 +204,70 @@ export function AuctionModal({ game, auction, player, lang, onCommand }: Auction
   const answered = auction.responses[player] !== undefined
   const eligible = auction.eligible.includes(player)
   const valid = bidAmount >= auction.minBid && bidAmount <= cash
+  const respondedCount = Object.keys(auction.responses).length
+  const totalCount = auction.eligible.length
+  const listPrice = tile && 'price' in tile ? tile.price : null
+  const swatchColor =
+    tile?.kind === 'property'
+      ? (game.board.groups[tile.group]?.color ?? '#64748b')
+      : tile?.kind === 'rail'
+        ? '#334155'
+        : tile?.kind === 'utility'
+          ? '#D97706'
+          : '#64748b'
+
+  useEffect(() => {
+    setBidAmount(auction.minBid)
+  }, [auction.minBid])
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-ink-deep/80 p-4 backdrop-blur-sm">
-      <div className="pop-in flex w-full max-w-md flex-col gap-4 rounded-2xl border border-gold/40 bg-surface p-5 shadow-2xl">
-        <div>
-          <h3 className="text-lg font-semibold text-gold-bright">{t(lang, 'auction.title')}</h3>
-          <p className="text-sm text-slate-200">
-            {t(lang, 'auction.tile', {
-              tile: tile ? pickText(tile.name, lang) : `#${auction.tile}`,
-            })}
-          </p>
-          <p className="mt-1 text-xs text-muted">{t(lang, 'auction.secret')}</p>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="auction-modal-title"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
+    >
+      <div className="pop-in paper-card flex w-full max-w-md flex-col gap-4 rounded-2xl p-5">
+        <div className="flex items-start gap-3">
+          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-gold-bright text-ink">
+            <UiIcon name="gavel" className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <h3 id="auction-modal-title" className="font-display text-xl font-extrabold text-ink">
+              {t(lang, 'auction.title')}
+            </h3>
+            <p className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+              <span
+                className="inline-block h-3 w-3 shrink-0 rounded-sm border border-ink/60"
+                style={{ backgroundColor: swatchColor }}
+              />
+              <span className="truncate">
+                {t(lang, 'auction.tile', {
+                  tile: tile ? pickText(tile.name, lang) : `#${auction.tile}`,
+                })}
+              </span>
+            </p>
+            <p className="mt-1 text-xs text-ink-soft">{t(lang, 'auction.secret')}</p>
+          </div>
         </div>
 
-        <div className="tnum text-xs text-slate-300">
-          {t(lang, 'auction.minBid', { amount: formatMoney(auction.minBid, lang) })}
+        <div className="flex flex-wrap gap-1.5">
+          <div className="tnum inline-flex rounded-full border border-line bg-paper-warm px-3 py-1 text-xs font-bold text-ink">
+            {t(lang, 'auction.minBid', { amount: formatMoney(auction.minBid, lang) })}
+          </div>
+          {listPrice !== null && (
+            <div className="tnum inline-flex rounded-full border border-line bg-white/85 px-3 py-1 text-xs font-bold text-ink-soft">
+              {t(lang, 'auction.listPrice', { amount: formatMoney(listPrice, lang) })}
+            </div>
+          )}
+          <div className="tnum inline-flex rounded-full border border-felt/30 bg-grass px-3 py-1 text-xs font-bold text-felt">
+            {t(lang, 'auction.progress', { done: respondedCount, total: totalCount })}
+          </div>
         </div>
 
         {eligible && !answered ? (
           <div className="flex flex-col gap-3">
-            <label className="flex flex-col gap-1 text-xs text-muted">
+            <label className="flex flex-col gap-1 text-xs font-bold text-ink-soft">
               <span>{t(lang, 'auction.yourBid')}</span>
               <input
                 type="number"
@@ -181,69 +275,42 @@ export function AuctionModal({ game, auction, player, lang, onCommand }: Auction
                 max={cash}
                 value={bidAmount}
                 onChange={(e) => setBidAmount(Number.parseInt(e.target.value, 10) || 0)}
-                className="tnum rounded-xl border border-line bg-ink px-3 py-2 text-base font-semibold text-slate-100 focus:border-gold-bright focus:outline-none"
+                className="tnum rounded-xl border-2 border-ink bg-white px-3 py-2 text-base font-extrabold text-ink focus:outline-none"
               />
             </label>
             {bidAmount < auction.minBid && (
-              <p className="text-xs text-debt">
+              <p className="text-xs font-bold text-debt">
                 {t(lang, 'auction.bidTooLow', { amount: formatMoney(auction.minBid, lang) })}
               </p>
             )}
             {bidAmount > cash && (
-              <p className="text-xs text-debt">
+              <p className="text-xs font-bold text-debt">
                 {t(lang, 'auction.bidTooHigh', { amount: formatMoney(cash, lang) })}
               </p>
             )}
-            <div className="flex gap-2">
+            <div className="flex gap-2.5">
               <button
                 type="button"
                 disabled={!valid}
                 onClick={() => onCommand({ type: 'bid', player, amount: bidAmount })}
-                className="tnum flex-1 rounded-xl bg-felt py-2.5 text-sm font-semibold text-white hover:bg-felt-bright disabled:opacity-40"
+                className="btn-tactile btn-tactile-primary tnum flex-1 py-2.5 text-sm"
               >
                 {t(lang, 'action.bid', { amount: formatMoney(bidAmount, lang) })}
               </button>
               <button
                 type="button"
                 onClick={() => onCommand({ type: 'pass', player })}
-                className="rounded-xl border border-line bg-raised px-4 py-2.5 text-sm font-semibold text-slate-200 hover:border-gold-bright"
+                className="btn-tactile btn-tactile-neutral px-4 py-2.5 text-sm"
               >
                 {t(lang, 'action.pass')}
               </button>
             </div>
           </div>
         ) : (
-          <div className="rounded-xl border border-line bg-raised p-3 text-center text-sm text-muted">
+          <div className="rounded-xl border-2 border-line bg-paper-warm p-3 text-center text-sm font-semibold text-ink-soft">
             {t(lang, 'auction.waitingOthers')}
           </div>
         )}
-      </div>
-    </div>
-  )
-}
-
-interface CardModalProps {
-  card: Card
-  lang: Lang
-  onClose: () => void
-}
-
-export function CardModal({ card, lang, onClose }: CardModalProps) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-deep/75 p-4 backdrop-blur-sm">
-      <div className="card-flip flex w-full max-w-sm flex-col gap-3 rounded-2xl border border-gold-bright/60 bg-surface p-6 text-center shadow-2xl">
-        <span className="text-xs font-bold tracking-[0.2em] text-gold-bright">
-          {t(lang, card.deck === 'luck' ? 'card.luck' : 'card.market')}
-        </span>
-        <h3 className="text-xl font-bold text-slate-100">{pickText(card.name, lang)}</h3>
-        <p className="text-sm text-slate-300">{pickText(card.text, lang)}</p>
-        <button
-          type="button"
-          onClick={onClose}
-          className="mt-2 rounded-xl bg-felt py-2.5 text-sm font-semibold text-white hover:bg-felt-bright"
-        >
-          {t(lang, 'card.ok')}
-        </button>
       </div>
     </div>
   )
@@ -266,13 +333,18 @@ export function DebtModal({ game, debt, lang, onCommand }: DebtModalProps) {
   const tiles = listManagedTiles(game, debt.player)
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-ink-deep/80 p-4 backdrop-blur-sm">
-      <div className="pop-in flex max-h-[85vh] w-full max-w-lg flex-col gap-4 rounded-2xl border border-debt/50 bg-surface p-5 shadow-2xl">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="debt-modal-title"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-ink/50 p-4 backdrop-blur-[2px]"
+    >
+      <div className="pop-in paper-card flex max-h-[85vh] w-full max-w-lg flex-col gap-4 rounded-2xl border-debt-dark p-5">
         <div>
-          <h3 className="tnum text-lg font-bold text-debt">
+          <h3 id="debt-modal-title" className="tnum font-display text-xl font-extrabold text-debt">
             {t(lang, 'debt.title', { creditor, amount: formatMoney(debt.amount, lang) })}
           </h3>
-          <p className="text-xs text-muted">{t(lang, 'debt.assetsHint')}</p>
+          <p className="mt-0.5 text-xs font-medium text-ink-soft">{t(lang, 'debt.assetsHint')}</p>
         </div>
 
         <div className="flex max-h-60 flex-col gap-2 overflow-y-auto pr-1">
@@ -283,11 +355,9 @@ export function DebtModal({ game, debt, lang, onCommand }: DebtModalProps) {
             return (
               <div
                 key={tileIndex}
-                className="flex items-center justify-between gap-2 rounded-xl border border-line bg-raised px-3 py-2"
+                className="flex items-center justify-between gap-2 rounded-xl border-2 border-line bg-white/85 px-3 py-2"
               >
-                <span className="text-sm font-medium text-slate-100">
-                  {pickText(tile.name, lang)}
-                </span>
+                <span className="text-sm font-bold text-ink">{pickText(tile.name, lang)}</span>
                 <div className="flex gap-1.5">
                   {checks.sellHouses.ok && (
                     <button
@@ -295,7 +365,7 @@ export function DebtModal({ game, debt, lang, onCommand }: DebtModalProps) {
                       onClick={() =>
                         onCommand({ type: 'sellHouses', player: debt.player, tile: tileIndex })
                       }
-                      className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-slate-200"
+                      className="btn-tactile btn-tactile-neutral px-2.5 py-1 text-xs"
                     >
                       {t(lang, 'manage.sell')}
                     </button>
@@ -306,7 +376,7 @@ export function DebtModal({ game, debt, lang, onCommand }: DebtModalProps) {
                       onClick={() =>
                         onCommand({ type: 'mortgage', player: debt.player, tile: tileIndex })
                       }
-                      className="rounded-lg border border-debt/40 bg-debt/15 px-2.5 py-1 text-xs text-debt"
+                      className="btn-tactile btn-tactile-danger px-2.5 py-1 text-xs"
                     >
                       {t(lang, 'manage.mortgage')}
                     </button>
@@ -317,19 +387,19 @@ export function DebtModal({ game, debt, lang, onCommand }: DebtModalProps) {
           })}
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex gap-2.5">
           <button
             type="button"
             disabled={cash < debt.amount}
             onClick={() => onCommand({ type: 'payDebt', player: debt.player })}
-            className="tnum flex-1 rounded-xl bg-felt py-2.5 text-sm font-semibold text-white disabled:opacity-40"
+            className="btn-tactile btn-tactile-felt tnum flex-1 py-2.5 text-sm"
           >
             {t(lang, 'debt.pay', { amount: formatMoney(debt.amount, lang) })}
           </button>
           <button
             type="button"
             onClick={() => onCommand({ type: 'bankrupt', player: debt.player })}
-            className="rounded-xl border border-debt/50 bg-debt/20 px-4 py-2.5 text-sm font-semibold text-debt"
+            className="btn-tactile btn-tactile-danger px-4 py-2.5 text-sm"
           >
             {t(lang, 'debt.bankruptBtn')}
           </button>
@@ -342,11 +412,18 @@ export function DebtModal({ game, debt, lang, onCommand }: DebtModalProps) {
 interface GameOverModalProps {
   game: Game
   lang: Lang
+  canPlayAgain?: boolean
   onPlayAgain: () => void
   onBackToLobby: () => void
 }
 
-export function GameOverModal({ game, lang, onPlayAgain, onBackToLobby }: GameOverModalProps) {
+export function GameOverModal({
+  game,
+  lang,
+  canPlayAgain = true,
+  onPlayAgain,
+  onBackToLobby,
+}: GameOverModalProps) {
   const winner = game.state.winner !== null ? game.state.players[game.state.winner] : undefined
   const ranked = [...game.state.players].sort((a, b) => {
     if (a.status !== b.status) return a.status === 'active' ? -1 : 1
@@ -354,47 +431,67 @@ export function GameOverModal({ game, lang, onPlayAgain, onBackToLobby }: GameOv
   })
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-deep/85 p-4 backdrop-blur-sm">
-      <div className="pop-in flex w-full max-w-md flex-col gap-4 rounded-2xl border border-gold-bright/50 bg-surface p-6 text-center shadow-2xl">
-        <div className="text-xs font-bold uppercase tracking-[0.2em] text-gold-bright">
-          {t(lang, 'gameover.title')}
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="gameover-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-[2px]"
+    >
+      <div className="pop-in paper-card flex w-full max-w-md flex-col gap-4 rounded-2xl p-6 text-center">
+        <div className="mx-auto inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-gold-bright px-3 py-1 text-xs font-extrabold text-ink">
+          <UiIcon name="win" className="h-4 w-4" />
+          <span>{t(lang, 'gameover.title')}</span>
         </div>
-        <h3 className="text-2xl font-bold text-slate-100">
-          {t(lang, 'gameover.winner', { name: winner?.name ?? '?' })}
-        </h3>
+        <div className="flex flex-col items-center gap-2">
+          {winner && <PawnSvg token={winner.token} color={winner.color} size={46} />}
+          <h3 id="gameover-modal-title" className="font-display text-2xl font-extrabold text-ink">
+            {t(lang, 'gameover.winner', { name: winner?.name ?? '?' })}
+          </h3>
+        </div>
         <div className="flex flex-col gap-1.5 text-left">
-          <div className="text-xs font-semibold text-muted">{t(lang, 'gameover.standings')}</div>
+          <div className="text-xs font-bold text-ink-soft">{t(lang, 'gameover.standings')}</div>
           {ranked.map((p, idx) => (
             <div
               key={p.id}
-              className="flex items-center justify-between rounded-lg border border-line bg-raised px-3 py-1.5 text-sm"
+              className="flex items-center justify-between rounded-xl border-2 border-line bg-white/85 px-3 py-2 text-sm"
             >
               <span className="flex items-center gap-2">
-                <span className="tnum text-xs text-muted">#{idx + 1}</span>
-                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: p.color }} />
-                <span className="text-slate-100">{p.name}</span>
+                <span className="tnum w-5 text-xs font-extrabold text-ink-soft">#{idx + 1}</span>
+                <PawnSvg token={p.token} color={p.color} size={22} />
+                <span className="font-bold text-ink">{p.name}</span>
               </span>
-              <span className="tnum font-semibold text-cash">
+              <span
+                className={`tnum font-extrabold ${
+                  p.status === 'bankrupt' ? 'text-debt' : 'text-cash'
+                }`}
+              >
                 {p.status === 'bankrupt' ? t(lang, 'panel.bankrupt') : formatMoney(p.cash, lang)}
               </span>
             </div>
           ))}
         </div>
-        <div className="flex gap-2 pt-2">
+        {!canPlayAgain && (
+          <p className="rounded-xl border border-line bg-paper-warm px-3 py-2 text-xs font-semibold text-ink-soft">
+            {t(lang, 'gameover.waitHost')}
+          </p>
+        )}
+        <div className="flex gap-2.5 pt-2">
           <button
             type="button"
             onClick={onBackToLobby}
-            className="flex-1 rounded-xl border border-line bg-raised py-2.5 text-sm font-semibold text-slate-200 hover:border-gold-bright"
+            className="btn-tactile btn-tactile-neutral flex-1 py-2.5 text-sm"
           >
             {t(lang, 'gameover.back')}
           </button>
-          <button
-            type="button"
-            onClick={onPlayAgain}
-            className="flex-1 rounded-xl bg-felt py-2.5 text-sm font-semibold text-white hover:bg-felt-bright"
-          >
-            {t(lang, 'gameover.again')}
-          </button>
+          {canPlayAgain && (
+            <button
+              type="button"
+              onClick={onPlayAgain}
+              className="btn-tactile btn-tactile-primary flex-1 py-2.5 text-sm"
+            >
+              {t(lang, 'gameover.again')}
+            </button>
+          )}
         </div>
       </div>
     </div>

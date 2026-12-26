@@ -1,17 +1,37 @@
 import type { Settings } from '@antitrust/content'
 import { classicMode } from '@antitrust/content'
 import { useRef, useState } from 'react'
+import { tokenColor, tokenName } from '../game/board'
+import { ENVIRONMENTS, type EnvironmentId } from '../game/environments'
 import { formatMoney } from '../game/money'
+import { buildInviteUrl, type P2pRoomSnapshot } from '../game/p2pRoom'
+import { playSound } from '../game/sound'
 import type { BotDifficulty, Seat } from '../game/types'
-import type { Lang } from '../i18n'
+import type { Lang, TKey } from '../i18n'
 import { pickText, t } from '../i18n'
+import { PawnSvg, UiIcon } from './SvgIcons'
+
+export type LobbyMode = 'local' | 'online'
 
 interface LobbyProps {
   lang: Lang
   seats: Seat[]
   settings: Settings
+  environment: EnvironmentId
+  muted: boolean
+  mode: LobbyMode
+  initialJoinCode?: string
+  p2p: P2pRoomSnapshot | null
+  onModeChange: (mode: LobbyMode) => void
+  onCreateRoom: (name: string) => void
+  onJoinRoom: (name: string, code: string) => void
+  onLeaveRoom: () => void
+  onKickPeer: (peerId: string) => void
+  onOpenChat: () => void
+  chatUnread: number
   onSeatsChange: (seats: Seat[]) => void
   onSettingsChange: (settings: Settings) => void
+  onEnvironmentChange: (env: EnvironmentId) => void
   onStart: () => void
 }
 
@@ -40,19 +60,69 @@ const TOGGLE_FIELDS: Array<{
   { key: 'auction', label: 'lobby.s_auction' },
 ]
 
+function p2pErrorText(lang: Lang, code: string | null): string | null {
+  if (!code) return null
+  switch (code) {
+    case 'invalid_room_code':
+      return t(lang, 'p2p.errInvalidCode')
+    case 'room_not_found':
+      return t(lang, 'p2p.errNotFound')
+    case 'room_exists':
+      return t(lang, 'p2p.errExists')
+    case 'room_full':
+      return t(lang, 'p2p.errFull')
+    case 'kicked':
+      return t(lang, 'p2p.errKicked')
+    default:
+      return t(lang, 'p2p.errGeneric', { code })
+  }
+}
+
 export function Lobby({
   lang,
   seats,
   settings,
+  environment,
+  muted,
+  mode,
+  initialJoinCode = '',
+  p2p,
+  onModeChange,
+  onCreateRoom,
+  onJoinRoom,
+  onLeaveRoom,
+  onKickPeer,
+  onOpenChat,
+  chatUnread,
   onSeatsChange,
   onSettingsChange,
+  onEnvironmentChange,
   onStart,
 }: LobbyProps) {
   const hasHuman = seats.some((s) => s.kind === 'human')
-  const canStart = seats.length >= 2 && hasHuman
   const maxSeats = 30
   const nextSeatKey = useRef(seats.length)
   const [seatKeys, setSeatKeys] = useState<string[]>(() => seats.map((_, i) => `seat-${i}`))
+  const [onlineName, setOnlineName] = useState(
+    () => seats[0]?.name || t(lang, 'lobby.namePlaceholder'),
+  )
+  const [joinCode, setJoinCode] = useState(initialJoinCode)
+  const [copied, setCopied] = useState(false)
+
+  const inOnlineRoom =
+    mode === 'online' &&
+    p2p !== null &&
+    p2p.roomCode !== '' &&
+    p2p.status !== 'idle' &&
+    p2p.status !== 'error'
+  const isOnlineHost = inOnlineRoom && p2p.isHost
+  const isOnlineGuest = inOnlineRoom && !p2p.isHost
+  const botSeats = seats.filter((s) => s.kind === 'bot')
+  const onlineTotalSeats = p2p?.seats.length ?? 0
+  const canStartLocal = seats.length >= 2 && hasHuman
+  const canStartOnline = isOnlineHost && onlineTotalSeats >= 2
+  const rulesEditable = mode === 'local' || isOnlineHost
+  const errorBanner = p2p?.status === 'error' ? p2pErrorText(lang, p2p.errorCode) : null
 
   function updateSeat(idx: number, patch: Partial<Seat>) {
     onSeatsChange(seats.map((s, i) => (i === idx ? { ...s, ...patch } : s)))
@@ -60,6 +130,7 @@ export function Lobby({
 
   function addSeat() {
     if (seats.length >= maxSeats) return
+    playSound('click', muted)
     nextSeatKey.current += 1
     setSeatKeys((prev) => [...prev, `seat-${nextSeatKey.current}`])
     onSeatsChange([
@@ -68,181 +139,640 @@ export function Lobby({
     ])
   }
 
-  function removeSeat(idx: number) {
-    if (seats.length <= 2) return
+  function addBotOnly() {
+    if (onlineTotalSeats >= maxSeats) return
+    playSound('click', muted)
+    nextSeatKey.current += 1
+    setSeatKeys((prev) => [...prev, `seat-${nextSeatKey.current}`])
+    onSeatsChange([
+      ...seats,
+      {
+        kind: 'bot',
+        name: t(lang, 'lobby.botName', { n: botSeats.length + 1 }),
+        difficulty: 'normal',
+      },
+    ])
+  }
+
+  function removeSeat(idx: number, allowBelowTwo = false) {
+    if (!allowBelowTwo && seats.length <= 2) return
+    playSound('click', muted)
     setSeatKeys((prev) => prev.filter((_, i) => i !== idx))
     onSeatsChange(seats.filter((_, i) => i !== idx))
   }
 
+  async function copyInviteLink() {
+    if (!p2p?.roomCode) return
+    const url = buildInviteUrl(window.location.origin, window.location.pathname, p2p.roomCode)
+    try {
+      await navigator.clipboard.writeText(url)
+    } catch {
+      // ignore clipboard errors in restricted contexts
+    }
+    playSound('click', muted)
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1800)
+  }
+
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-8 lg:flex-row">
-      <section className="flex flex-1 flex-col gap-4 rounded-2xl border border-line bg-surface p-5">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-100">{t(lang, 'lobby.seats')}</h2>
-          <p className="text-sm text-muted">{t(lang, 'lobby.seatsHint', { max: maxSeats })}</p>
-        </div>
-
-        <div className="flex max-h-[420px] flex-col gap-2 overflow-y-auto pr-1">
-          {seats.map((seat, idx) => (
-            <div
-              key={seatKeys[idx] ?? `seat-fallback-${seat.name}`}
-              className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-raised px-3 py-2"
-            >
-              <span className="tnum w-6 text-xs font-semibold text-muted">#{idx + 1}</span>
-              <input
-                type="text"
-                value={seat.name}
-                onChange={(e) => updateSeat(idx, { name: e.target.value })}
-                placeholder={t(lang, 'lobby.namePlaceholder')}
-                className="min-w-0 flex-1 rounded-lg border border-line bg-ink px-2.5 py-1.5 text-sm text-slate-100 focus:border-gold-bright focus:outline-none"
-              />
-              <select
-                value={seat.kind}
-                onChange={(e) =>
-                  updateSeat(idx, { kind: e.target.value === 'human' ? 'human' : 'bot' })
-                }
-                className="rounded-lg border border-line bg-ink px-2 py-1.5 text-sm text-slate-100"
-              >
-                <option value="human">{t(lang, 'lobby.human')}</option>
-                <option value="bot">{t(lang, 'lobby.bot')}</option>
-              </select>
-              {seat.kind === 'bot' && (
-                <select
-                  value={seat.difficulty}
-                  aria-label={t(lang, 'lobby.difficulty')}
-                  onChange={(e) => updateSeat(idx, { difficulty: e.target.value as BotDifficulty })}
-                  className="rounded-lg border border-line bg-ink px-2 py-1.5 text-sm text-slate-100"
-                >
-                  <option value="easy">{t(lang, 'lobby.diff_easy')}</option>
-                  <option value="normal">{t(lang, 'lobby.diff_normal')}</option>
-                  <option value="hard">{t(lang, 'lobby.diff_hard')}</option>
-                </select>
-              )}
-              <button
-                type="button"
-                disabled={seats.length <= 2}
-                onClick={() => removeSeat(idx)}
-                className="rounded-lg px-2 py-1 text-sm text-muted hover:bg-ink hover:text-debt disabled:opacity-30"
-                aria-label="Remove seat"
-              >
-                ×
-              </button>
-            </div>
-          ))}
-        </div>
-
-        <div className="flex items-center justify-between pt-2">
-          <button
-            type="button"
-            disabled={seats.length >= maxSeats}
-            onClick={addSeat}
-            className="rounded-xl border border-line bg-raised px-4 py-2 text-sm font-medium text-slate-100 hover:border-gold-bright disabled:opacity-40"
-          >
-            + {t(lang, 'lobby.addSeat')}
-          </button>
-          <div className="text-xs text-debt">
-            {seats.length < 2
-              ? t(lang, 'lobby.minSeats')
-              : !hasHuman
-                ? t(lang, 'lobby.needHuman')
-                : null}
-          </div>
-        </div>
-      </section>
-
-      <section className="flex w-full flex-col gap-4 rounded-2xl border border-line bg-surface p-5 lg:w-[360px]">
-        <div className="rounded-xl border border-felt/40 bg-ink-deep/70 p-3.5">
-          <div className="text-xs font-semibold uppercase tracking-wide text-gold-bright">
-            {t(lang, 'lobby.modeTitle')}
-          </div>
-          <div className="mt-1 text-base font-semibold text-slate-100">
-            {pickText(classicMode.name, lang)}
-          </div>
-          <p className="mt-0.5 text-xs text-muted">{pickText(classicMode.tagline, lang)}</p>
-          <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-slate-200">
-            <span className="rounded-full bg-raised px-2 py-0.5">
-              {t(lang, 'lobby.modeSummaryCash', {
-                amount: formatMoney(settings.startingCash, lang),
-              })}
-            </span>
-            <span className="rounded-full bg-raised px-2 py-0.5">
-              {t(lang, 'lobby.modeSummarySalary', { amount: formatMoney(settings.goSalary, lang) })}
-            </span>
-            {settings.auction && (
-              <span className="rounded-full bg-raised px-2 py-0.5">
-                {t(lang, 'lobby.modeSummaryAuction')}
-              </span>
-            )}
-            {settings.evenBuild && (
-              <span className="rounded-full bg-raised px-2 py-0.5">
-                {t(lang, 'lobby.modeSummaryEven')}
-              </span>
-            )}
-            {settings.freeParkingJackpot && (
-              <span className="rounded-full bg-raised px-2 py-0.5">
-                {t(lang, 'lobby.modeSummaryJackpot')}
-              </span>
-            )}
-            {settings.doubleRentOnFullSet && (
-              <span className="rounded-full bg-raised px-2 py-0.5">
-                {t(lang, 'lobby.modeSummaryDoubleRent')}
-              </span>
-            )}
-          </div>
-        </div>
-
-        <div>
-          <h2 className="text-sm font-semibold text-slate-100">{t(lang, 'lobby.settingsTitle')}</h2>
-          <p className="text-xs text-muted">{t(lang, 'lobby.settingsHint')}</p>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2.5">
-          {NUMBER_FIELDS.map(({ key, label, step }) => (
-            <label key={key} className="flex flex-col gap-1 text-xs text-muted">
-              <span>{t(lang, label)}</span>
-              <input
-                type="number"
-                min={0}
-                step={step}
-                value={settings[key]}
-                onChange={(e) =>
-                  onSettingsChange({
-                    ...settings,
-                    [key]: Math.max(0, Number.parseInt(e.target.value, 10) || 0),
-                  })
-                }
-                className="tnum rounded-lg border border-line bg-ink px-2.5 py-1.5 text-sm text-slate-100 focus:border-gold-bright focus:outline-none"
-              />
-            </label>
-          ))}
-        </div>
-
-        <div className="flex flex-col gap-2">
-          {TOGGLE_FIELDS.map(({ key, label }) => (
-            <label
-              key={key}
-              className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-line bg-raised px-3 py-2 text-xs text-slate-200"
-            >
-              <span>{t(lang, label)}</span>
-              <input
-                type="checkbox"
-                checked={settings[key]}
-                onChange={(e) => onSettingsChange({ ...settings, [key]: e.target.checked })}
-                className="h-4 w-4 accent-felt-bright"
-              />
-            </label>
-          ))}
-        </div>
-
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-4 py-6 sm:py-8">
+      {/* Mode switch pills: Local vs Online P2P */}
+      <div className="flex flex-wrap items-center justify-center gap-2">
         <button
           type="button"
-          disabled={!canStart}
-          onClick={onStart}
-          className="mt-auto rounded-xl bg-felt py-3 text-sm font-semibold text-white transition hover:bg-felt-bright disabled:cursor-not-allowed disabled:opacity-40"
+          onClick={() => {
+            playSound('click', muted)
+            onModeChange('local')
+          }}
+          className={`btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-sm ${
+            mode === 'local' ? 'btn-tactile-primary' : 'btn-tactile-neutral'
+          }`}
         >
-          {t(lang, 'lobby.start')}
+          <UiIcon name="dice" className="h-4 w-4" />
+          {t(lang, 'p2p.modeLocal')}
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            playSound('click', muted)
+            onModeChange('online')
+          }}
+          className={`btn-tactile inline-flex items-center gap-1.5 px-4 py-2 text-sm ${
+            mode === 'online' ? 'btn-tactile-primary' : 'btn-tactile-neutral'
+          }`}
+        >
+          <UiIcon name="users" className="h-4 w-4" />
+          {t(lang, 'p2p.modeOnline')}
+        </button>
+      </div>
+
+      {/* Environment selector bar */}
+      <section className="paper-card rounded-2xl p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-base font-extrabold text-ink">{t(lang, 'env.title')}</h2>
+          <span className="inline-flex items-center gap-1 rounded-full border border-felt/30 bg-grass px-2.5 py-0.5 text-xs font-bold text-felt">
+            <UiIcon name="leaf" className="h-3.5 w-3.5" />
+            {t(lang, 'env.parkDay')}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          {ENVIRONMENTS.map((env) => {
+            const selected = environment === env.id
+            const icon =
+              env.id === 'park-day' ? 'leaf' : env.id === 'cafe-evening' ? 'lantern' : 'sunset'
+            return (
+              <button
+                key={env.id}
+                type="button"
+                disabled={!env.available}
+                onClick={() => {
+                  playSound('click', muted)
+                  onEnvironmentChange(env.id)
+                }}
+                className={`flex items-start gap-2.5 rounded-xl border-2 p-3 text-left transition ${
+                  selected
+                    ? 'border-ink bg-grass shadow-[0_3px_0_#1f2933]'
+                    : env.available
+                      ? 'border-line bg-white/80 hover:border-ink'
+                      : 'cursor-not-allowed border-line/80 bg-paper-warm/70 opacity-65'
+                }`}
+              >
+                <span
+                  className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-ink"
+                  style={{ backgroundColor: env.themeColor }}
+                >
+                  <UiIcon
+                    name={icon}
+                    className={`h-4 w-4 ${env.id === 'park-day' ? 'text-felt' : 'text-paper'}`}
+                  />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-display text-sm font-extrabold text-ink">
+                      {t(lang, env.labelKey as TKey)}
+                    </span>
+                    {!env.available && (
+                      <span className="rounded-full border border-line bg-white/90 px-1.5 py-[1px] text-[10px] font-bold text-ink-soft">
+                        {t(lang, 'env.comingSoon')}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-xs leading-snug text-ink-soft">
+                    {t(lang, env.subtitleKey as TKey)}
+                  </p>
+                </div>
+              </button>
+            )
+          })}
+        </div>
       </section>
+
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+        {/* Seats / Online P2P column */}
+        {mode === 'local' ? (
+          <section className="paper-card flex flex-1 flex-col gap-4 rounded-2xl p-5">
+            <div>
+              <h2 className="font-display text-xl font-extrabold text-ink">
+                {t(lang, 'lobby.seats')}
+              </h2>
+              <p className="text-sm text-ink-soft">
+                {t(lang, 'lobby.seatsHint', { max: maxSeats })}
+              </p>
+            </div>
+
+            <div className="flex max-h-[400px] flex-col gap-2 overflow-y-auto pr-1">
+              {seats.map((seat, idx) => (
+                <div
+                  key={seatKeys[idx] ?? `seat-fallback-${seat.name}`}
+                  className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-xl border-2 border-line bg-white/85 px-3 py-2 sm:flex sm:flex-nowrap"
+                >
+                  <PawnSvg
+                    token={tokenName(idx)}
+                    color={tokenColor(idx)}
+                    size={28}
+                    className="shrink-0"
+                  />
+                  <input
+                    type="text"
+                    value={seat.name}
+                    aria-label={`${t(lang, 'lobby.yourName')} ${idx + 1}`}
+                    onChange={(e) => updateSeat(idx, { name: e.target.value })}
+                    placeholder={t(lang, 'lobby.namePlaceholder')}
+                    className="min-w-0 flex-1 rounded-lg border-2 border-line bg-paper/60 px-2.5 py-1.5 text-sm font-semibold text-ink focus:border-ink focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={seats.length <= 2}
+                    onClick={() => removeSeat(idx)}
+                    className="rounded-lg border border-transparent p-1.5 text-ink-soft hover:border-debt/40 hover:bg-debt/10 hover:text-debt disabled:opacity-30 sm:order-last"
+                    aria-label={`Remove seat ${idx + 1}`}
+                  >
+                    <UiIcon name="close" className="h-4 w-4" />
+                  </button>
+                  <div className="col-span-3 flex items-center gap-2 sm:contents">
+                    <select
+                      value={seat.kind}
+                      aria-label={`${t(lang, 'lobby.seats')} ${idx + 1}`}
+                      onChange={(e) =>
+                        updateSeat(idx, { kind: e.target.value === 'human' ? 'human' : 'bot' })
+                      }
+                      className="flex-1 rounded-lg border-2 border-line bg-paper px-2 py-1.5 text-sm font-semibold text-ink sm:flex-none"
+                    >
+                      <option value="human">{t(lang, 'lobby.human')}</option>
+                      <option value="bot">{t(lang, 'lobby.bot')}</option>
+                    </select>
+                    {seat.kind === 'bot' && (
+                      <select
+                        value={seat.difficulty}
+                        aria-label={t(lang, 'lobby.difficulty')}
+                        onChange={(e) =>
+                          updateSeat(idx, { difficulty: e.target.value as BotDifficulty })
+                        }
+                        className="flex-1 rounded-lg border-2 border-line bg-paper px-2 py-1.5 text-sm font-semibold text-ink sm:flex-none"
+                      >
+                        <option value="easy">{t(lang, 'lobby.diff_easy')}</option>
+                        <option value="normal">{t(lang, 'lobby.diff_normal')}</option>
+                        <option value="hard">{t(lang, 'lobby.diff_hard')}</option>
+                      </select>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                disabled={seats.length >= maxSeats}
+                onClick={addSeat}
+                className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1.5 px-4 py-2 text-sm"
+              >
+                <UiIcon name="plus" className="h-4 w-4" />
+                {t(lang, 'lobby.addSeat')}
+              </button>
+              <div className="text-xs font-bold text-debt">
+                {seats.length < 2
+                  ? t(lang, 'lobby.minSeats')
+                  : !hasHuman
+                    ? t(lang, 'lobby.needHuman')
+                    : null}
+              </div>
+            </div>
+          </section>
+        ) : !inOnlineRoom ? (
+          /* Online pre-room Create / Join card */
+          <section className="paper-card flex flex-1 flex-col gap-4 rounded-2xl p-5">
+            <div>
+              <h2 className="font-display text-xl font-extrabold text-ink">
+                {t(lang, 'p2p.modeOnline')}
+              </h2>
+              <p className="text-sm text-ink-soft">{t(lang, 'p2p.onlineHint')}</p>
+            </div>
+
+            {errorBanner && (
+              <div className="rounded-xl border-2 border-debt/40 bg-debt/10 px-3 py-2 text-xs font-bold text-debt">
+                {errorBanner}
+              </div>
+            )}
+
+            <label className="flex flex-col gap-1.5 text-xs font-bold text-ink-soft">
+              <span>{t(lang, 'lobby.yourName')}</span>
+              <input
+                type="text"
+                value={onlineName}
+                maxLength={40}
+                onChange={(e) => setOnlineName(e.target.value)}
+                placeholder={t(lang, 'lobby.namePlaceholder')}
+                className="rounded-xl border-2 border-line bg-white/95 px-3 py-2.5 text-sm font-semibold text-ink focus:border-ink focus:outline-none"
+              />
+            </label>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex flex-col justify-between gap-3 rounded-xl border-2 border-line bg-white/75 p-4">
+                <div className="flex items-center gap-2 text-felt">
+                  <UiIcon name="crown" className="h-5 w-5" />
+                  <span className="font-display text-base font-extrabold text-ink">
+                    {t(lang, 'p2p.createRoom')}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={!onlineName.trim() || p2p?.status === 'connecting'}
+                  onClick={() => {
+                    playSound('click', muted)
+                    onCreateRoom(onlineName.trim())
+                  }}
+                  className="btn-tactile btn-tactile-primary inline-flex w-full items-center justify-center gap-1.5 py-2.5 text-sm"
+                >
+                  <UiIcon name="plus" className="h-4 w-4" />
+                  {t(lang, 'p2p.createRoom')}
+                </button>
+              </div>
+
+              <form
+                className="flex flex-col justify-between gap-3 rounded-xl border-2 border-line bg-white/75 p-4"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (!onlineName.trim() || !joinCode.trim()) return
+                  playSound('click', muted)
+                  onJoinRoom(onlineName.trim(), joinCode.trim())
+                }}
+              >
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor="p2p-join-code"
+                    className="font-display text-base font-extrabold text-ink"
+                  >
+                    {t(lang, 'p2p.roomCode')}
+                  </label>
+                  <input
+                    id="p2p-join-code"
+                    type="text"
+                    value={joinCode}
+                    maxLength={12}
+                    onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                    placeholder={t(lang, 'p2p.roomCodePlaceholder')}
+                    className="tnum rounded-xl border-2 border-line bg-paper/70 px-3 py-2 text-sm font-extrabold tracking-widest text-ink uppercase focus:border-ink focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={!onlineName.trim() || !joinCode.trim() || p2p?.status === 'connecting'}
+                  className="btn-tactile btn-tactile-neutral inline-flex w-full items-center justify-center gap-1.5 py-2.5 text-sm"
+                >
+                  <UiIcon name="link" className="h-4 w-4" />
+                  {t(lang, 'p2p.joinRoom')}
+                </button>
+              </form>
+            </div>
+          </section>
+        ) : (
+          /* Online in-room presence + bots view */
+          <section className="paper-card flex flex-1 flex-col gap-4 rounded-2xl p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-line pb-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="tnum font-display inline-flex items-center gap-1.5 rounded-xl border-2 border-ink bg-gold-bright px-3 py-1 text-base font-extrabold tracking-widest text-ink shadow-[0_2px_0_#1f2933]">
+                  #{p2p.roomCode}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-felt/30 bg-grass px-2.5 py-1 text-xs font-bold text-felt">
+                  <UiIcon name="wifi" className="h-3.5 w-3.5" />
+                  {p2p.status === 'connecting'
+                    ? t(lang, 'p2p.connecting')
+                    : p2p.status === 'reconnecting'
+                      ? t(lang, 'p2p.reconnecting')
+                      : `${t(lang, p2p.isHost ? 'p2p.roleHost' : 'p2p.roleGuest')} · ${t(lang, 'p2p.connectedPeers', { n: p2p.connectedPeers.length })}`}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void copyInviteLink()}
+                  className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 px-2.5 py-1.5 text-xs"
+                >
+                  <UiIcon name={copied ? 'check' : 'copy'} className="h-3.5 w-3.5" />
+                  {t(lang, copied ? 'p2p.copied' : 'p2p.copyInvite')}
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenChat}
+                  className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 px-2.5 py-1.5 text-xs"
+                >
+                  <UiIcon name="chat" className="h-3.5 w-3.5" />
+                  {t(lang, 'chat.open')}
+                  {chatUnread > 0 && (
+                    <span className="tnum rounded-full bg-coral px-1.5 py-[1px] text-[10px] font-extrabold text-ink">
+                      {chatUnread}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('click', muted)
+                    onLeaveRoom()
+                  }}
+                  className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-debt"
+                >
+                  <UiIcon name="logout" className="h-3.5 w-3.5" />
+                  {t(lang, 'p2p.leaveRoom')}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex max-h-[300px] flex-col gap-2 overflow-y-auto pr-1">
+              {p2p.seats.map((seat, idx) => {
+                const isSelf = seat.peerId !== null && seat.peerId === p2p.peerId
+                const p2pReady =
+                  seat.isBot ||
+                  isSelf ||
+                  (seat.peerId !== null && p2p.connectedPeers.includes(seat.peerId))
+                return (
+                  <div
+                    key={seat.peerId ?? `bot-${idx}-${seat.name}`}
+                    className="flex items-center justify-between gap-2 rounded-xl border-2 border-line bg-white/85 px-3 py-2"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <PawnSvg
+                        token={tokenName(idx)}
+                        color={tokenColor(idx)}
+                        size={28}
+                        className="shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-display truncate text-sm font-extrabold text-ink">
+                            {seat.name}
+                          </span>
+                          {seat.isHost && (
+                            <span className="inline-flex items-center gap-0.5 rounded-md border border-oak-dark/50 bg-gold-bright/60 px-1.5 py-[1px] text-[10px] font-bold text-ink">
+                              <UiIcon name="crown" className="h-3 w-3" />
+                              {t(lang, 'p2p.roleHost')}
+                            </span>
+                          )}
+                          {isSelf && (
+                            <span className="rounded-md bg-felt px-1.5 py-[1px] text-[10px] font-bold text-paper">
+                              {t(lang, 'panel.you')}
+                            </span>
+                          )}
+                          {seat.isBot && (
+                            <span className="rounded-md border border-line bg-paper-warm px-1.5 py-[1px] text-[10px] font-bold text-ink-soft">
+                              {t(lang, 'panel.bot')}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      {!seat.isBot && (
+                        <span
+                          className={`h-2.5 w-2.5 rounded-full border border-ink/30 ${
+                            p2pReady ? 'bg-cash' : 'bg-gold-bright'
+                          }`}
+                          title={p2pReady ? 'P2P Connected' : 'Connecting'}
+                        />
+                      )}
+                      {isOnlineHost && !seat.isBot && !isSelf && seat.peerId && (
+                        <button
+                          type="button"
+                          onClick={() => onKickPeer(seat.peerId as string)}
+                          className="rounded-lg border border-debt/30 bg-debt/10 px-2 py-1 text-[11px] font-bold text-debt hover:bg-debt/20"
+                        >
+                          {t(lang, 'p2p.kick')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+
+            {isOnlineHost && (
+              <div className="rounded-xl border-2 border-line bg-paper-warm/70 p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="font-display text-xs font-extrabold text-ink">
+                    {t(lang, 'p2p.botSection')} ({botSeats.length})
+                  </span>
+                  <button
+                    type="button"
+                    disabled={onlineTotalSeats >= maxSeats}
+                    onClick={addBotOnly}
+                    className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 px-2.5 py-1 text-xs"
+                  >
+                    <UiIcon name="plus" className="h-3.5 w-3.5" />
+                    {t(lang, 'p2p.addBot')}
+                  </button>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  {seats.map((seat, idx) => {
+                    if (seat.kind !== 'bot') return null
+                    return (
+                      <div
+                        key={seatKeys[idx] ?? `bot-cfg-${idx}-${seat.name}`}
+                        className="flex items-center gap-2 rounded-lg border border-line bg-white/85 px-2.5 py-1.5"
+                      >
+                        <input
+                          type="text"
+                          value={seat.name}
+                          onChange={(e) => updateSeat(idx, { name: e.target.value })}
+                          className="min-w-0 flex-1 rounded-md border border-line bg-paper/60 px-2 py-1 text-xs font-semibold text-ink focus:border-ink focus:outline-none"
+                        />
+                        <select
+                          value={seat.difficulty}
+                          onChange={(e) =>
+                            updateSeat(idx, { difficulty: e.target.value as BotDifficulty })
+                          }
+                          className="rounded-md border border-line bg-paper px-1.5 py-1 text-xs font-semibold text-ink"
+                        >
+                          <option value="easy">{t(lang, 'lobby.diff_easy')}</option>
+                          <option value="normal">{t(lang, 'lobby.diff_normal')}</option>
+                          <option value="hard">{t(lang, 'lobby.diff_hard')}</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => removeSeat(idx, true)}
+                          aria-label={`Remove bot ${idx + 1}`}
+                          className="rounded p-1 text-ink-soft hover:bg-debt/10 hover:text-debt"
+                        >
+                          <UiIcon name="close" className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {isOnlineGuest && !p2p.hostPresent && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-debt/40 bg-debt/10 px-3 py-2 text-xs font-bold text-debt">
+                <span>{t(lang, 'p2p.hostDisconnected')}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('click', muted)
+                    onLeaveRoom()
+                  }}
+                  className="btn-tactile btn-tactile-danger px-2.5 py-1 text-[11px]"
+                >
+                  {t(lang, 'p2p.leaveRoom')}
+                </button>
+              </div>
+            )}
+
+            {isOnlineGuest && p2p.hostPresent && (
+              <p className="rounded-xl border border-felt/25 bg-grass/70 px-3 py-2 text-xs font-bold text-felt">
+                {t(lang, 'p2p.waitingHost')}
+              </p>
+            )}
+          </section>
+        )}
+
+        {/* Mode & rules column */}
+        <section className="paper-card flex w-full flex-col gap-4 rounded-2xl p-5 lg:w-[370px]">
+          <div className="rounded-xl border-2 border-felt bg-felt p-4 text-paper shadow-[0_3px_0_#192d25]">
+            <div className="text-xs font-bold text-gold-bright">{t(lang, 'lobby.modeTitle')}</div>
+            <div className="font-display mt-0.5 text-lg font-extrabold">
+              {pickText(classicMode.name, lang)}
+            </div>
+            <p className="mt-1 text-xs text-paper/85">{pickText(classicMode.tagline, lang)}</p>
+            <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] font-bold">
+              <span className="tnum rounded-full bg-paper/15 px-2.5 py-0.5 text-paper">
+                {t(lang, 'lobby.modeSummaryCash', {
+                  amount: formatMoney(settings.startingCash, lang),
+                })}
+              </span>
+              <span className="tnum rounded-full bg-paper/15 px-2.5 py-0.5 text-paper">
+                {t(lang, 'lobby.modeSummarySalary', {
+                  amount: formatMoney(settings.goSalary, lang),
+                })}
+              </span>
+              {settings.auction && (
+                <span className="rounded-full bg-paper/15 px-2.5 py-0.5 text-paper">
+                  {t(lang, 'lobby.modeSummaryAuction')}
+                </span>
+              )}
+              {settings.evenBuild && (
+                <span className="rounded-full bg-paper/15 px-2.5 py-0.5 text-paper">
+                  {t(lang, 'lobby.modeSummaryEven')}
+                </span>
+              )}
+              {settings.freeParkingJackpot && (
+                <span className="rounded-full bg-gold-bright px-2.5 py-0.5 text-ink">
+                  {t(lang, 'lobby.modeSummaryJackpot')}
+                </span>
+              )}
+              {settings.doubleRentOnFullSet && (
+                <span className="rounded-full bg-paper/15 px-2.5 py-0.5 text-paper">
+                  {t(lang, 'lobby.modeSummaryDoubleRent')}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <h2 className="font-display text-base font-extrabold text-ink">
+              {t(lang, 'lobby.settingsTitle')}
+            </h2>
+            <p className="text-xs text-ink-soft">
+              {rulesEditable ? t(lang, 'lobby.settingsHint') : t(lang, 'p2p.rulesReadOnly')}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            {NUMBER_FIELDS.map(({ key, label, step }) => (
+              <label
+                key={key}
+                className="flex flex-col justify-between gap-1 text-xs font-semibold text-ink-soft"
+              >
+                <span>{t(lang, label)}</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={step}
+                  disabled={!rulesEditable}
+                  value={settings[key]}
+                  onChange={(e) =>
+                    onSettingsChange({
+                      ...settings,
+                      [key]: Math.max(0, Number.parseInt(e.target.value, 10) || 0),
+                    })
+                  }
+                  className="tnum rounded-lg border-2 border-line bg-white/90 px-2.5 py-1.5 text-sm font-bold text-ink focus:border-ink focus:outline-none disabled:opacity-60"
+                />
+              </label>
+            ))}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            {TOGGLE_FIELDS.map(({ key, label }) => (
+              <label
+                key={key}
+                className={`flex items-center justify-between gap-2 rounded-xl border-2 border-line bg-white/80 px-3 py-2 text-xs font-bold text-ink ${
+                  rulesEditable ? 'cursor-pointer hover:border-ink/60' : 'opacity-65'
+                }`}
+              >
+                <span>{t(lang, label)}</span>
+                <input
+                  type="checkbox"
+                  disabled={!rulesEditable}
+                  checked={settings[key]}
+                  onChange={(e) => onSettingsChange({ ...settings, [key]: e.target.checked })}
+                  className="h-4 w-4 accent-felt"
+                />
+              </label>
+            ))}
+          </div>
+
+          {mode === 'local' ? (
+            <button
+              type="button"
+              disabled={!canStartLocal}
+              onClick={() => {
+                playSound('click', muted)
+                onStart()
+              }}
+              className="btn-tactile btn-tactile-primary mt-1 inline-flex w-full items-center justify-center gap-2 py-3 text-base"
+            >
+              <UiIcon name="dice" className="h-5 w-5" />
+              {t(lang, 'lobby.start')}
+            </button>
+          ) : isOnlineHost ? (
+            <button
+              type="button"
+              disabled={!canStartOnline}
+              onClick={() => {
+                playSound('click', muted)
+                onStart()
+              }}
+              className="btn-tactile btn-tactile-primary mt-1 inline-flex w-full items-center justify-center gap-2 py-3 text-base"
+            >
+              <UiIcon name="dice" className="h-5 w-5" />
+              {t(lang, 'lobby.start')}
+            </button>
+          ) : null}
+        </section>
+      </div>
     </div>
   )
 }

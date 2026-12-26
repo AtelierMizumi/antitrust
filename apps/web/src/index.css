@@ -1,61 +1,230 @@
 @import "tailwindcss";
 
-/* Design tokens: "felt green + gold on dark" gaming/strategy palette. */
+/* Design tokens: Living Tabletop (v1 — Hồ Hoàn Kiếm Park Day). */
 @theme {
-  --color-ink: #0f172a;
-  --color-ink-deep: #0a0f1e;
-  --color-surface: #192134;
-  --color-raised: #1f2a41;
-  --color-line: #2a3550;
-  --color-felt: #15803d;
-  --color-felt-bright: #22a452;
-  --color-gold: #d97706;
-  --color-gold-bright: #f59e0b;
-  --color-cash: #4ade80;
-  --color-debt: #f87171;
-  --color-muted: #94a3b8;
-  --font-sans: "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-grass: #dcefd8;
+  --color-grass-deep: #b8dcba;
+  --color-paper: #f6efe2;
+  --color-paper-warm: #ede2ce;
+  --color-oak: #c89b6e;
+  --color-oak-dark: #9b6e43;
+  --color-oak-light: #dfb98e;
+  --color-felt: #2b4a3e;
+  --color-felt-deep: #1f372e;
+  --color-felt-bright: #3a6453;
+  --color-coral: #ff7a3d;
+  --color-coral-dark: #c8501a;
+  --color-ink: #1f2933;
+  --color-ink-soft: #4b5b6b;
+  --color-cash: #157347;
+  --color-cash-light: #7ce8ac;
+  --color-debt: #c22f2f;
+  --color-debt-dark: #8f1d1d;
+  --color-gold: #8a4e08;
+  --color-gold-bright: #f4c05a;
+  --color-line: #d4c3a8;
+  --font-display: "Nunito Variable", "Nunito", ui-rounded, system-ui, sans-serif;
+  --font-sans:
+    "Plus Jakarta Sans Variable", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
 }
 
 @layer base {
   html,
   body,
   #root {
-    height: 100%;
+    min-height: 100%;
   }
 
   body {
-    @apply bg-ink font-sans text-slate-100 antialiased;
+    @apply bg-grass font-sans text-ink antialiased;
   }
 
-  /* Money always uses tabular figures so balances do not jitter. */
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 3px solid #1f2933;
+    outline-offset: 2px;
+  }
+
+  /* Money and counts always use tabular figures so balances do not jitter. */
   .tnum {
     font-variant-numeric: tabular-nums;
   }
+
+  .font-display {
+    font-family: var(--font-display);
+  }
 }
 
-/* --- Motion: CSS only, no animation library. --- */
+/* --- Tactile toy-box controls --- */
 
-/* Dice tumble when a roll lands. */
+.btn-tactile {
+  --btn-lip: #9b6e43;
+  font-family: var(--font-display);
+  font-weight: 800;
+  border: 2px solid #1f2933;
+  border-radius: 0.85rem;
+  box-shadow:
+    0 4px 0 var(--btn-lip),
+    0 6px 14px rgb(31 41 51 / 0.14);
+  transition:
+    transform 100ms ease,
+    box-shadow 100ms ease,
+    filter 120ms ease;
+  user-select: none;
+  cursor: pointer;
+}
+
+.btn-tactile:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: 0 2px 0 var(--btn-lip);
+}
+
+.btn-tactile:hover:not(:disabled) {
+  filter: brightness(1.03);
+  transform: translateY(-1px);
+  box-shadow:
+    0 5px 0 var(--btn-lip),
+    0 8px 16px rgb(31 41 51 / 0.16);
+}
+
+.btn-tactile:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow:
+    0 1px 0 var(--btn-lip),
+    0 2px 4px rgb(31 41 51 / 0.12);
+}
+
+/* Ink Charcoal on Action Coral passes WCAG AA (> 5.6:1). */
+.btn-tactile-primary {
+  background-color: #ff7a3d;
+  color: #1f2933;
+  --btn-lip: #c8501a;
+}
+
+.btn-tactile-felt {
+  background-color: #2b4a3e;
+  color: #f6efe2;
+  --btn-lip: #192d25;
+}
+
+.btn-tactile-neutral {
+  background-color: #f6efe2;
+  color: #1f2933;
+  --btn-lip: #b59268;
+}
+
+.btn-tactile-danger {
+  background-color: #c22f2f;
+  color: #ffffff;
+  --btn-lip: #8f1d1d;
+}
+
+/* --- Tabletop surfaces --- */
+
+.oak-frame {
+  background-color: #c89b6e;
+  background-image:
+    repeating-linear-gradient(
+      92deg,
+      rgb(255 245 225 / 0.09) 0px,
+      rgb(255 245 225 / 0.09) 2px,
+      transparent 2px,
+      transparent 11px
+    ),
+    linear-gradient(145deg, #d7ae82 0%, #c89b6e 48%, #b68759 100%);
+  border: 2px solid #1f2933;
+  box-shadow:
+    inset 0 2px 0 rgb(255 247 230 / 0.55),
+    inset 0 -3px 6px rgb(74 44 20 / 0.28),
+    0 9px 0 #9b6e43,
+    0 20px 44px rgb(31 41 51 / 0.24);
+}
+
+.felt-mat {
+  background-color: #2b4a3e;
+  background-image: radial-gradient(
+    circle at 38% 30%,
+    rgb(66 112 94 / 0.55) 0%,
+    rgb(43 74 62 / 0.96) 55%,
+    #1f372e 100%
+  );
+  box-shadow:
+    inset 0 4px 18px rgb(15 29 23 / 0.48),
+    inset 0 0 0 1px rgb(246 239 226 / 0.16);
+}
+
+.paper-card {
+  background-color: #f6efe2;
+  border: 2px solid #1f2933;
+  box-shadow:
+    0 5px 0 #b59268,
+    0 14px 28px rgb(31 41 51 / 0.16);
+}
+
+.paper-tile {
+  background-color: #f6efe2;
+  border: 1px solid rgb(31 41 51 / 0.28);
+  transition:
+    transform 110ms ease,
+    box-shadow 110ms ease,
+    border-color 110ms ease;
+}
+
+.paper-tile:hover {
+  z-index: 5;
+  border-color: #1f2933;
+  box-shadow: 0 3px 10px rgb(31 41 51 / 0.22);
+}
+
+.mortgaged-overlay {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 6px,
+    rgb(194 47 47 / 0.22) 6px 9px
+  );
+}
+
+/* --- Motion & living environment loops --- */
+
 @keyframes dice-roll {
   0% {
-    transform: rotate(0deg) scale(1);
+    transform: translateY(0) rotate(0deg) scale(1);
   }
-  40% {
-    transform: rotate(160deg) scale(1.12);
+  30% {
+    transform: translateY(-10px) rotate(130deg) scale(1.12);
   }
-  70% {
-    transform: rotate(300deg) scale(0.96);
+  65% {
+    transform: translateY(2px) rotate(280deg) scale(0.95);
+  }
+  85% {
+    transform: translateY(-3px) rotate(345deg) scale(1.03);
   }
   100% {
-    transform: rotate(360deg) scale(1);
+    transform: translateY(0) rotate(360deg) scale(1);
   }
 }
 .dice-rolling {
-  animation: dice-roll 0.55s cubic-bezier(0.3, 0.6, 0.3, 1) both;
+  animation: dice-roll 0.52s cubic-bezier(0.3, 0.7, 0.3, 1) both;
 }
 
-/* Modal spring: overshoot easing, no JS. */
+@keyframes token-hop {
+  0% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+  45% {
+    transform: translate(-50%, calc(-50% - 10px)) scale(1.18);
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+.token-hopping {
+  animation: token-hop 0.14s cubic-bezier(0.28, 0.84, 0.42, 1) both;
+}
+
 @keyframes pop-in {
   0% {
     opacity: 0;
@@ -66,28 +235,53 @@
     transform: scale(1.02) translateY(0);
   }
   100% {
+    opacity: 1;
     transform: scale(1);
   }
 }
 .pop-in {
-  animation: pop-in 0.28s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation: pop-in 0.26s cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
 
-@keyframes fade-up {
+@keyframes banner-in {
   0% {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(6px) scale(0.97);
   }
   100% {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
   }
 }
-.fade-up {
-  animation: fade-up 0.22s ease-out both;
+.banner-in {
+  animation: banner-in 0.24s cubic-bezier(0.34, 1.4, 0.64, 1) both;
 }
 
-/* Card flip reveal for drawn event cards. */
+@keyframes reaction-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.65);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.06);
+  }
+  30% {
+    transform: translateY(-2px) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translateY(-10px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.92);
+  }
+}
+.reaction-pop {
+  animation: reaction-pop 2.4s ease-out both;
+}
+
 @keyframes card-flip {
   0% {
     transform: rotateY(90deg) scale(0.9);
@@ -103,25 +297,94 @@
   transform-origin: center;
 }
 
-/* Soft pulse on the seat whose turn it is. */
 @keyframes turn-pulse {
   0%,
   100% {
-    box-shadow: 0 0 0 1px rgb(245 158 11 / 0.7);
+    box-shadow:
+      0 3px 0 #c8501a,
+      0 0 0 2px rgb(255 122 61 / 0.55);
   }
   50% {
-    box-shadow: 0 0 0 3px rgb(245 158 11 / 0.25);
+    box-shadow:
+      0 3px 0 #c8501a,
+      0 0 0 5px rgb(255 122 61 / 0.25);
   }
 }
 .turn-pulse {
-  animation: turn-pulse 1.6s ease-in-out infinite;
+  animation: turn-pulse 1.8s ease-in-out infinite;
 }
 
-/* Mortgage overlay stripes on board tiles. */
-.mortgaged-overlay {
-  background-image: repeating-linear-gradient(
-    -45deg,
-    transparent 0 6px,
-    rgb(248 113 113 / 0.22) 6px 9px
-  );
+@keyframes canopy-sway {
+  0%,
+  100% {
+    transform: rotate(-1.6deg) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: rotate(1.6deg) translate3d(4px, 2px, 0);
+  }
+}
+.canopy-sway {
+  animation: canopy-sway 9s ease-in-out infinite;
+  transform-origin: top left;
+}
+.canopy-sway-alt {
+  animation: canopy-sway 12s ease-in-out infinite reverse;
+  transform-origin: bottom right;
+}
+
+@keyframes leaf-shadow-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(18px, -10px, 0) scale(1.04);
+  }
+}
+.leaf-shadow-drift {
+  animation: leaf-shadow-drift 14s ease-in-out infinite;
+}
+
+@keyframes lake-ripple {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.05);
+    opacity: 0.2;
+  }
+  100% {
+    transform: scale(0.92);
+    opacity: 0.45;
+  }
+}
+.lake-ripple {
+  animation: lake-ripple 7s ease-in-out infinite;
+  transform-origin: center;
+}
+.lake-ripple-delay {
+  animation: lake-ripple 9s ease-in-out 2.5s infinite;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .canopy-sway,
+  .canopy-sway-alt,
+  .leaf-shadow-drift,
+  .lake-ripple,
+  .lake-ripple-delay,
+  .turn-pulse {
+    animation: none;
+  }
+
+  .dice-rolling,
+  .token-hopping,
+  .pop-in,
+  .banner-in,
+  .reaction-pop,
+  .card-flip {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+  }
 }

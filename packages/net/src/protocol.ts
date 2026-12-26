@@ -349,6 +349,7 @@ const RoomJoinSchema = envelope(
   z.object({ name: z.string().min(1).max(80), peerId: PeerIdSchema }),
 )
 const RoomLeaveSchema = envelope('room:leave', z.object({}))
+const RoomLobbySchema = envelope('room:lobby', z.object({}))
 const RoomKickSchema = envelope('room:kick', z.object({ peerId: PeerIdSchema }))
 const RoomJoinedSchema = envelope(
   'room:joined',
@@ -370,6 +371,29 @@ const SignalSchema = envelope(
 const ChatSchema = envelope(
   'chat',
   z.object({ from: z.string().nullable(), text: z.string().min(1).max(2000), ts: z.number() }),
+)
+
+export const ReactionKindSchema = z.enum([
+  'ouch',
+  'celebrate',
+  'jail',
+  'free',
+  'bankrupt',
+  'jackpot',
+  'crown',
+  'wave',
+  'gg',
+])
+export type NetReactionKind = z.infer<typeof ReactionKindSchema>
+
+const ReactionSchema = envelope(
+  'reaction',
+  z.object({
+    from: z.string().nullable(),
+    playerId: PlayerIdSchema.nullable(),
+    kind: ReactionKindSchema,
+    ts: z.number(),
+  }),
 )
 
 /** Host → peer: full replica seed. */
@@ -436,11 +460,13 @@ export const MessageSchema = z.discriminatedUnion('type', [
   RoomCreateSchema,
   RoomJoinSchema,
   RoomLeaveSchema,
+  RoomLobbySchema,
   RoomKickSchema,
   RoomJoinedSchema,
   RosterSchema,
   SignalSchema,
   ChatSchema,
+  ReactionSchema,
   SnapshotSchema,
   CommandMsgSchema,
   CommandAcceptedSchema,
@@ -460,6 +486,7 @@ export type RoomJoinedPayload = z.infer<typeof RoomJoinedSchema>['payload']
 export type RosterPayload = z.infer<typeof RosterSchema>['payload']
 export type SignalPayload = z.infer<typeof SignalSchema>['payload']
 export type ChatPayload = z.infer<typeof ChatSchema>['payload']
+export type ReactionPayload = z.infer<typeof ReactionSchema>['payload']
 export type SnapshotPayload = z.infer<typeof SnapshotSchema>['payload']
 export type CommandMessagePayload = z.infer<typeof CommandMsgSchema>['payload']
 export type CommandAcceptedPayload = z.infer<typeof CommandAcceptedSchema>['payload']

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { tileCenter, tilePos, tokenColor, tokenOffset } from './board'
+import { tileCenter, tilePos, tokenColor, tokenName, tokenOffset } from './board'
 
 describe('tilePos', () => {
   it('places the four corners at 0/10/20/30', () => {
@@ -47,5 +47,13 @@ describe('tokenColor', () => {
   it('assigns distinct colors by index and wraps for 30 players', () => {
     expect(tokenColor(0)).not.toBe(tokenColor(1))
     expect(tokenColor(30)).toBe(tokenColor(0))
+  })
+})
+
+describe('tokenName', () => {
+  it('matches engine token names and wraps for 30 players', () => {
+    expect(tokenName(0)).toBe('crown')
+    expect(tokenName(1)).toBe('anchor')
+    expect(tokenName(30)).toBe(tokenName(0))
   })
 })

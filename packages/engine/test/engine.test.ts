@@ -564,3 +564,45 @@ describe('cards', () => {
     }
   })
 })
+
+describe('immediate bankruptcy turn advancement (3+ players)', () => {
+  it('advances turn to the next active player when rolling causes immediate bankruptcy', () => {
+    const seed = findSeedForRoll([1, 2]) // 3 (Hàng Đào)
+    const g = cloneWithState(makeGame(3, seed).game, (s) => {
+      mustPlayer(s, 0).cash = 0
+      mustTile(s, 3).owner = 1
+      mustTile(s, 3).houses = 5 // rent 450
+    })
+
+    const r = apply(g, { type: 'roll', player: 0 })
+    expect(mustPlayer(r.game.state, 0).status).toBe('bankrupt')
+    expect(r.game.state.winner).toBeNull()
+    expect(r.game.state.turn.player).toBe(1)
+    expect(r.game.state.pending).toHaveLength(1)
+    expect(r.game.state.pending[0]).toMatchObject({ kind: 'roll', player: 1 })
+    assertInvariant(r.game.state)
+  })
+
+  it('advances turn when failing the 3rd jail roll causes immediate fine bankruptcy', () => {
+    const seed = findSeedForRoll([1, 2]) // non-doubles
+    const g = cloneWithState(makeGame(3, seed).game, (s) => {
+      const p0 = mustPlayer(s, 0)
+      p0.inJail = true
+      p0.pos = 10
+      p0.jailAttempts = 2
+      p0.cash = 0
+    })
+    const jailGame: Game = {
+      ...g,
+      state: { ...g.state, pending: [{ id: 1, kind: 'jail', player: 0 }] },
+    }
+
+    const r = apply(jailGame, { type: 'roll', player: 0 })
+    expect(mustPlayer(r.game.state, 0).status).toBe('bankrupt')
+    expect(r.game.state.winner).toBeNull()
+    expect(r.game.state.turn.player).toBe(1)
+    expect(r.game.state.pending).toHaveLength(1)
+    expect(r.game.state.pending[0]).toMatchObject({ kind: 'roll', player: 1 })
+    assertInvariant(r.game.state)
+  })
+})
