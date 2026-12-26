@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BoardSchema, DecksSchema } from '../src'
+import { BoardSchema, classicMode, DecksSchema, MODES, quickMode, SettingsSchema } from '../src'
 import { hanoiBoard } from '../src/boards/hanoi'
 import { defaultDecks } from '../src/decks'
 
@@ -46,5 +46,33 @@ describe('default decks', () => {
         if (effect.kind === 'moveTo') expect(effect.tile).toBeLessThan(40)
       }
     }
+  })
+})
+
+describe('modes and settings defaults', () => {
+  it('defaults turnLimit, bankruptciesToEnd, and turnTimerSeconds to 0 for legacy settings', () => {
+    const parsed = SettingsSchema.parse({
+      maxPlayers: 4,
+      startingCash: 1500,
+      goSalary: 200,
+      landOnGoBonus: 0,
+      freeParkingJackpot: false,
+      doubleRentOnFullSet: true,
+      evenBuild: true,
+      auction: true,
+      jailFine: 50,
+    })
+    expect(parsed.turnLimit).toBe(0)
+    expect(parsed.bankruptciesToEnd).toBe(0)
+    expect(parsed.turnTimerSeconds).toBe(0)
+  })
+
+  it('exports classicMode and quickMode presets in MODES', () => {
+    expect(MODES).toEqual([classicMode, quickMode])
+    expect(quickMode.id).toBe('quick')
+    expect(quickMode.settings.turnLimit).toBe(36)
+    expect(quickMode.settings.bankruptciesToEnd).toBe(1)
+    expect(quickMode.settings.turnTimerSeconds).toBe(45)
+    expect(quickMode.settings.freeParkingJackpot).toBe(true)
   })
 })

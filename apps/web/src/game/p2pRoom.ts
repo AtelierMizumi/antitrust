@@ -1,7 +1,7 @@
 import type { Settings } from '@antitrust/content'
 import { classicBoard, classicDecks, classicMode } from '@antitrust/content'
 import type { Command, Game, GameEvent, PlayerId } from '@antitrust/engine'
-import { createGame } from '@antitrust/engine'
+import { createGame, reseedAfterMigration } from '@antitrust/engine'
 import {
   type ChatPayload,
   createBrowserSocket,
@@ -180,6 +180,7 @@ export interface P2pRoomCallbacks {
   onChat?: (payload: ChatPayload) => void
   onReaction?: (payload: ReactionPayload) => void
   onReturnToLobby?: () => void
+  onHostMigrated?: (newHostName: string, isMe: boolean) => void
   onError?: (code: string, message: string, fatal: boolean) => void
 }
 
@@ -521,6 +522,92 @@ export class P2pRoomClient {
         this.emitSnapshot()
         return
       }
+      case 'hostMigration': {
+        const { newHostPeerId } = msg.payload
+        const oldHostPeerId = this.hostPeerId
+        const matchSeats = selectActiveSeats(
+          this.hostSession?.seats,
+          this.peerSession?.seats,
+          this.lobbySeats,
+          this.presenceSeats,
+        )
+
+        if (newHostPeerId === this.peerId) {
+          const prevGame = this.peerSession?.game ?? this.lastGame
+          this.isHost = true
+          this.hostPeerId = this.peerId
+          this.rtcPeer?.close()
+          this.rtcPeer = null
+          this.peerSession = null
+          this.setupRtcHost()
+          this.startMaintenanceTimers()
+
+          const presentIds = new Set(
+            this.presenceSeats.map((s) => s.peerId).filter((id): id is string => id !== null),
+          )
+          // Ensure the newly promoted host is always treated as present.
+          presentIds.add(this.peerId)
+
+          const migratedSeats: NetSeat[] = matchSeats.map((s) => {
+            if (s.peerId === this.peerId) {
+              return { ...s, isHost: true, isBot: false }
+            }
+            if (s.peerId && (s.peerId === oldHostPeerId || !presentIds.has(s.peerId))) {
+              return { ...s, peerId: null, isHost: false, isBot: true }
+            }
+            return { ...s, isHost: false }
+          })
+
+          this.lobbySeats = migratedSeats
+          if (prevGame) {
+            const reseeded = reseedAfterMigration(prevGame, Math.floor(Math.random() * 0x7fffffff))
+            // Update departed human seats to bots so the new host keeps the match moving.
+            for (const seat of migratedSeats) {
+              if (seat.playerId !== null && seat.isBot) {
+                const pl = reseeded.state.players[seat.playerId]
+                if (pl) pl.isBot = true
+              }
+            }
+            this.lastGame = reseeded
+            this.hostSession = new HostSession({
+              game: reseeded,
+              seats: migratedSeats,
+              transport: this.rtcHost as WebRtcStarHost,
+              onUpdate: (nextGame, events) => {
+                const prev = this.lastGame
+                this.lastGame = nextGame
+                if (prev) this.callbacks.onEvents?.(events, prev, nextGame)
+                this.callbacks.onGameState?.(nextGame, this.hostSession?.seats ?? migratedSeats)
+                this.emitSnapshot()
+              },
+              onChat: (payload) => {
+                this.callbacks.onChat?.(payload)
+              },
+              onReaction: (payload) => {
+                this.callbacks.onReaction?.(payload)
+              },
+              onError: (_peerId, code, message) => {
+                this.callbacks.onError?.(code, message, false)
+              },
+            })
+            this.callbacks.onGameState?.(reseeded, migratedSeats)
+          }
+
+          this.emitSnapshot()
+          this.callbacks.onHostMigrated?.(this.displayName, true)
+        } else {
+          this.isHost = false
+          this.hostPeerId = newHostPeerId
+          if (!this.rtcPeer || !this.peerSession) this.setupRtcPeer()
+          void this.rtcPeer?.connect(newHostPeerId)
+          const nextHost =
+            matchSeats.find((s) => s.peerId === newHostPeerId) ??
+            this.presenceSeats.find((s) => s.peerId === newHostPeerId)
+          this.emitSnapshot()
+          this.callbacks.onHostMigrated?.(nextHost?.name ?? 'Host', false)
+        }
+        return
+      }
       case 'roster': {
         this.presenceSeats = msg.payload.seats
         const host = this.presenceSeats.find((s) => s.isHost)
@@ -542,6 +629,7 @@ export class P2pRoomClient {
         } else {
           if (
             host?.peerId &&
+            host.peerId !== this.peerId &&
             (host.peerId !== this.hostPeerId || !this.rtcPeer?.isConnectingOrOpen())
           ) {
             this.hostPeerId = host.peerId

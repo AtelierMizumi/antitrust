@@ -380,4 +380,96 @@ describe('player-to-player trading', () => {
       apply(proposed.game, { type: 'acceptTrade', player: 1, tradeId: pend.id + 10 }),
     ).toThrow(IllegalMoveError)
   })
+
+  it('supports counterTrade flipping from/to and returns turn owner to manage on resolution', () => {
+    const tileA0 = findPropertyIndices(0)[0] as number
+    const tileB0 = findPropertyIndices(1)[0] as number
+    const base = setupManageGame(3)
+    const st = clone(base.state)
+    st.tiles[tileA0] = { owner: 0, mortgaged: false, houses: 0 }
+    st.tiles[tileB0] = { owner: 1, mortgaged: false, houses: 0 }
+    const game: Game = { ...base, state: st }
+    const startP0Cash = st.players[0]?.cash ?? 0
+    const startP1Cash = st.players[1]?.cash ?? 0
+
+    // P0 proposes tileA0 for tileB0
+    const proposed = apply(game, {
+      type: 'proposeTrade',
+      player: 0,
+      to: 1,
+      offer: { cash: 0, tiles: [tileA0], jailCards: 0 },
+      request: { cash: 0, tiles: [tileB0], jailCards: 0 },
+    })
+    const trade1 = proposed.game.state.pending[0]
+    if (trade1?.kind !== 'trade') throw new Error('expected trade')
+
+    // Non-recipient cannot counter; empty counter fails; wrong tradeId fails
+    expect(() =>
+      apply(proposed.game, {
+        type: 'counterTrade',
+        player: 0,
+        tradeId: trade1.id,
+        offer: { cash: 50, tiles: [], jailCards: 0 },
+        request: EMPTY_BUNDLE,
+      }),
+    ).toThrow(IllegalMoveError)
+    expect(() =>
+      apply(proposed.game, {
+        type: 'counterTrade',
+        player: 1,
+        tradeId: trade1.id,
+        offer: EMPTY_BUNDLE,
+        request: EMPTY_BUNDLE,
+      }),
+    ).toThrow(IllegalMoveError)
+    expect(() =>
+      apply(proposed.game, {
+        type: 'counterTrade',
+        player: 1,
+        tradeId: trade1.id + 5,
+        offer: { cash: 50, tiles: [], jailCards: 0 },
+        request: EMPTY_BUNDLE,
+      }),
+    ).toThrow(IllegalMoveError)
+
+    // P1 counters: offers tileB0, requests tileA0 + $120 cash
+    const countered = apply(proposed.game, {
+      type: 'counterTrade',
+      player: 1,
+      tradeId: trade1.id,
+      offer: { cash: 0, tiles: [tileB0], jailCards: 0 },
+      request: { cash: 120, tiles: [tileA0], jailCards: 0 },
+    })
+    const trade2 = countered.game.state.pending[0]
+    if (trade2?.kind !== 'trade') throw new Error('expected countered trade')
+    expect(trade2.id).not.toBe(trade1.id)
+    expect(trade2.from).toBe(1)
+    expect(trade2.to).toBe(0)
+    expect(trade2.player).toBe(0)
+    expect(countered.events).toContainEqual({
+      type: 'tradeCountered',
+      tradeId: trade2.id,
+      previousTradeId: trade1.id,
+      from: 1,
+      to: 0,
+      offer: { cash: 0, tiles: [tileB0], jailCards: 0 },
+      request: { cash: 120, tiles: [tileA0], jailCards: 0 },
+    })
+
+    // P0 accepts the counter -> swaps assets AND returns manage to P0 (state.turn.player = 0)
+    const accepted = apply(countered.game, {
+      type: 'acceptTrade',
+      player: 0,
+      tradeId: trade2.id,
+    })
+    assertConserved(accepted.game)
+    expect(accepted.game.state.tiles[tileA0]?.owner).toBe(1)
+    expect(accepted.game.state.tiles[tileB0]?.owner).toBe(0)
+    expect(accepted.game.state.players[0]?.cash).toBe(startP0Cash - 120)
+    expect(accepted.game.state.players[1]?.cash).toBe(startP1Cash + 120)
+    expect(accepted.game.state.pending[0]?.kind).toBe('manage')
+    if (accepted.game.state.pending[0]?.kind === 'manage') {
+      expect(accepted.game.state.pending[0].player).toBe(0)
+    }
+  })
 })

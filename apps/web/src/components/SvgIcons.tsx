@@ -45,6 +45,8 @@ export type UiIconName =
   | 'logout'
   | 'crown'
   | 'trade'
+  | 'clock'
+  | 'music'
 
 function uiIconPaths(name: UiIconName) {
   switch (name) {
@@ -306,6 +308,21 @@ function uiIconPaths(name: UiIconName) {
           <path d="M4 8h16" />
           <path d="m8 20-4-4 4-4" />
           <path d="M20 16H4" />
+        </>
+      )
+    case 'clock':
+      return (
+        <>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 2" />
+        </>
+      )
+    case 'music':
+      return (
+        <>
+          <path d="M9 18V5l12-2v13" />
+          <circle cx="6" cy="18" r="3" />
+          <circle cx="18" cy="16" r="3" />
         </>
       )
   }

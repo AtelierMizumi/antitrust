@@ -63,7 +63,19 @@ While `pending.kind === 'trade'`:
 - **`cancelTrade { player, tradeId }`** — only `trade.from` with matching `tradeId`.
   - Assets are unchanged.
   - Emits `tradeCancelled { tradeId, from, to }`.
-  - Restores `state.pending = [{ id: nextPendingId(state), kind: 'manage', player: trade.from }]`.
+  - Restores `state.pending = [{ id: nextPendingId(state), kind: 'manage', player: state.turn.player }]`.
+- **`counterTrade { player, tradeId, offer, request }`** — only `trade.to` with matching `tradeId`.
+  - At least one bundle must be non-empty; `offer` is validated against `player` and `request` against `trade.from`.
+  - Replaces the pending entry with a new `trade` flipping `from = player`, `to = trade.from`, `player = trade.from` and a new `tradeId`.
+  - Emits `tradeCountered { tradeId, previousTradeId, from, to, offer, request }`.
+  - When any chain of counter-offers is accepted, rejected, or cancelled, `pending` always returns to `manage` for **`state.turn.player`** (the original turn owner).
+
+## Quick-match endings, net worth & host migration
+
+- `playerNetWorth(game, playerId)` returns exact integer `cash + Σ (mortgaged ? floor(price / 2) : price) + Σ (houses × houseCost)`.
+- `settings.turnLimit` (`0` = unlimited): when `advanceTurn` would reach `turn.index >= turnLimit`, the match ends immediately with `gameEnded.reason = 'turnLimit'`. Winner is the active player with highest net worth (tie-break: highest cash, then lowest player id).
+- `settings.bankruptciesToEnd` (`0` = last standing only): when the count of bankrupt players reaches `bankruptciesToEnd`, the match ends immediately with `gameEnded.reason = 'bankruptcyLimit'`, awarding the winner by net worth among active players.
+- `reseedAfterMigration(game, newSeed)` returns an immutable clone with `state.rng = seedRng(newSeed)` and `state.epoch += 1` without changing cash, tiles, pending decisions, or `state.seq`.
 
 ## Legal moves & helper
 

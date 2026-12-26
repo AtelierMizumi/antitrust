@@ -11,6 +11,7 @@ interface TradeComposeModalProps {
   game: Game
   from: PlayerId
   initialTarget?: PlayerId | null
+  initialRequestTiles?: TileIndex[]
   lang: Lang
   muted: boolean
   onCommand: (cmd: Command) => void
@@ -198,6 +199,7 @@ export function TradeComposeModal({
   game,
   from,
   initialTarget = null,
+  initialRequestTiles = [],
   lang,
   muted,
   onCommand,
@@ -214,7 +216,11 @@ export function TradeComposeModal({
     return candidates[0]?.id ?? 0
   })
   const [offer, setOffer] = useState<TradeBundle>({ cash: 0, tiles: [], jailCards: 0 })
-  const [request, setRequest] = useState<TradeBundle>({ cash: 0, tiles: [], jailCards: 0 })
+  const [request, setRequest] = useState<TradeBundle>(() => ({
+    cash: 0,
+    tiles: initialRequestTiles.filter((idx) => game.state.tiles[idx]?.owner === targetId),
+    jailCards: 0,
+  }))
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -423,6 +429,33 @@ export function TradeIncomingModal({
   onCommand,
 }: TradeIncomingModalProps) {
   const proposer = game.state.players[trade.from]
+  const [countering, setCountering] = useState(false)
+  const [offer, setOffer] = useState<TradeBundle>(() => ({
+    cash: trade.request.cash,
+    tiles: [...trade.request.tiles],
+    jailCards: trade.request.jailCards,
+  }))
+  const [request, setRequest] = useState<TradeBundle>(() => ({
+    cash: trade.offer.cash,
+    tiles: [...trade.offer.tiles],
+    jailCards: trade.offer.jailCards,
+  }))
+
+  useEffect(() => {
+    setCountering(false)
+    setOffer({
+      cash: trade.request.cash,
+      tiles: [...trade.request.tiles],
+      jailCards: trade.request.jailCards,
+    })
+    setRequest({
+      cash: trade.offer.cash,
+      tiles: [...trade.offer.tiles],
+      jailCards: trade.offer.jailCards,
+    })
+  }, [trade.offer, trade.request])
+
+  const canSendCounter = !(isEmptyBundle(offer) && isEmptyBundle(request))
 
   return (
     <div
@@ -431,7 +464,11 @@ export function TradeIncomingModal({
       aria-labelledby="trade-incoming-title"
       className="fixed inset-0 z-40 flex items-center justify-center bg-ink/50 p-4 backdrop-blur-[2px]"
     >
-      <div className="pop-in paper-card flex w-full max-w-lg flex-col gap-4 rounded-2xl p-5">
+      <div
+        className={`pop-in paper-card flex max-h-[90vh] w-full flex-col gap-4 rounded-2xl p-5 ${
+          countering ? 'max-w-2xl' : 'max-w-lg'
+        }`}
+      >
         <div className="flex items-center gap-3">
           {proposer ? (
             <PawnSvg token={proposer.token} color={proposer.color} size={38} />
@@ -440,7 +477,9 @@ export function TradeIncomingModal({
           )}
           <div className="min-w-0">
             <h3 id="trade-incoming-title" className="font-display text-lg font-extrabold text-ink">
-              {t(lang, 'trade.incomingTitle', { name: proposer?.name ?? `#${trade.from}` })}
+              {countering
+                ? t(lang, 'trade.counterTitle', { name: proposer?.name ?? `#${trade.from}` })
+                : t(lang, 'trade.incomingTitle', { name: proposer?.name ?? `#${trade.from}` })}
             </h3>
             <p className="text-xs font-medium text-ink-soft">
               {t(lang, 'trade.housesBlockedHint')}
@@ -448,45 +487,113 @@ export function TradeIncomingModal({
           </div>
         </div>
 
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <BundleSummary
-            game={game}
-            title={t(lang, 'trade.youReceive')}
-            accentClass="text-cash"
-            bundle={trade.offer}
-            lang={lang}
-          />
-          <BundleSummary
-            game={game}
-            title={t(lang, 'trade.youGive')}
-            accentClass="text-debt"
-            bundle={trade.request}
-            lang={lang}
-          />
-        </div>
+        {countering ? (
+          <>
+            <div className="flex flex-col gap-3 overflow-y-auto pr-1 sm:flex-row">
+              <BundleEditor
+                game={game}
+                ownerId={trade.to}
+                title={t(lang, 'trade.youOffer')}
+                accentClass="text-felt"
+                bundle={offer}
+                lang={lang}
+                onChange={setOffer}
+              />
+              <BundleEditor
+                game={game}
+                ownerId={trade.from}
+                title={t(lang, 'trade.youRequest')}
+                accentClass="text-coral-dark"
+                bundle={request}
+                lang={lang}
+                onChange={setRequest}
+              />
+            </div>
+            <div className="flex gap-2.5 border-t-2 border-line pt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('click', muted)
+                  setCountering(false)
+                }}
+                className="btn-tactile btn-tactile-neutral px-4 py-2.5 text-sm"
+              >
+                {t(lang, 'manage.close')}
+              </button>
+              <button
+                type="button"
+                disabled={!canSendCounter}
+                onClick={() => {
+                  playSound('click', muted)
+                  onCommand({
+                    type: 'counterTrade',
+                    player: trade.to,
+                    tradeId: trade.id,
+                    offer,
+                    request,
+                  })
+                }}
+                className="btn-tactile btn-tactile-primary inline-flex flex-1 items-center justify-center gap-1.5 py-2.5 text-sm"
+              >
+                <UiIcon name="send" className="h-4 w-4" />
+                {t(lang, 'trade.sendCounter')}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <BundleSummary
+                game={game}
+                title={t(lang, 'trade.youReceive')}
+                accentClass="text-cash"
+                bundle={trade.offer}
+                lang={lang}
+              />
+              <BundleSummary
+                game={game}
+                title={t(lang, 'trade.youGive')}
+                accentClass="text-debt"
+                bundle={trade.request}
+                lang={lang}
+              />
+            </div>
 
-        <div className="flex gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              playSound('click', muted)
-              onCommand({ type: 'rejectTrade', player: trade.to, tradeId: trade.id })
-            }}
-            className="btn-tactile btn-tactile-neutral flex-1 py-2.5 text-sm"
-          >
-            {t(lang, 'trade.reject')}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              playSound('click', muted)
-              onCommand({ type: 'acceptTrade', player: trade.to, tradeId: trade.id })
-            }}
-            className="btn-tactile btn-tactile-primary flex-1 py-2.5 text-sm"
-          >
-            {t(lang, 'trade.accept')}
-          </button>
-        </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('click', muted)
+                  onCommand({ type: 'rejectTrade', player: trade.to, tradeId: trade.id })
+                }}
+                className="btn-tactile btn-tactile-neutral flex-1 py-2.5 text-sm"
+              >
+                {t(lang, 'trade.reject')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('click', muted)
+                  setCountering(true)
+                }}
+                className="btn-tactile btn-tactile-felt inline-flex flex-1 items-center justify-center gap-1.5 py-2.5 text-sm"
+              >
+                <UiIcon name="trade" className="h-4 w-4" />
+                {t(lang, 'trade.counter')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('click', muted)
+                  onCommand({ type: 'acceptTrade', player: trade.to, tradeId: trade.id })
+                }}
+                className="btn-tactile btn-tactile-primary flex-1 py-2.5 text-sm"
+              >
+                {t(lang, 'trade.accept')}
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   )

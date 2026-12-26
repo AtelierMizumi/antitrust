@@ -1,4 +1,5 @@
 import type { Game, PlayerId, PlayerState } from '@antitrust/engine'
+import type { CashDelta } from '../game/cashDeltas'
 import { pendingFor } from '../game/deriveMoves'
 import { formatMoney } from '../game/money'
 import type { ReactionKind, SeatReaction } from '../game/reactions'
@@ -13,6 +14,7 @@ interface TableSeatsProps {
   humanIds: Set<PlayerId>
   hostPlayerId?: PlayerId | null
   reactions: SeatReaction[]
+  cashDeltas?: CashDelta[]
   layout: 'rail' | 'strip'
   canTradeWith?: (playerId: PlayerId) => boolean
   onQuickTrade?: (playerId: PlayerId) => void
@@ -87,6 +89,7 @@ export function TableSeats({
   humanIds,
   hostPlayerId = null,
   reactions,
+  cashDeltas = [],
   layout,
   canTradeWith,
   onQuickTrade,
@@ -105,6 +108,7 @@ export function TableSeats({
         const swatches = ownedSwatches(game, p.id, lang)
         const tileCount = swatches.length
         const reaction = reactions.find((r) => r.player === p.id)
+        const delta = cashDeltas.find((d) => d.player === p.id)
         const isMe = humanIds.has(p.id)
         const isRemoteHost = !isMe && !p.isBot && hostPlayerId !== null && p.id === hostPlayerId
         const badgeKey: TKey = isMe
@@ -130,6 +134,19 @@ export function TableSeats({
                 kind={reaction.kind}
                 label={t(lang, REACTION_KEYS[reaction.kind])}
               />
+            )}
+
+            {delta && (
+              <span
+                key={delta.id}
+                aria-hidden="true"
+                className={`cash-float tnum pointer-events-none absolute -top-2.5 right-2.5 z-30 rounded-full border-2 border-ink px-2 py-0.5 text-xs font-extrabold shadow-[0_2px_0_#1f2933] ${
+                  delta.amount > 0 ? 'bg-cash-light text-ink' : 'bg-debt text-white'
+                }`}
+              >
+                {delta.amount > 0 ? '+' : '-'}
+                {formatMoney(Math.abs(delta.amount), lang)}
+              </span>
             )}
 
             <div className="flex items-center justify-between gap-2">

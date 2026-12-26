@@ -312,7 +312,59 @@ function computeRent(
   return mult * Math.max(diceSum, 0)
 }
 
-function checkGameEnd(state: GameState, events: GameEvent[]): boolean {
+export function playerNetWorth(game: Game, playerId: PlayerId): number {
+  const p = game.state.players[playerId]
+  if (!p) return 0
+  return computeNetWorth(game.board, game.state, playerId)
+}
+
+function computeNetWorth(board: Board, state: GameState, playerId: PlayerId): number {
+  const p = state.players[playerId]
+  if (!p) return 0
+  let total = p.cash
+  for (const [i, tile] of board.tiles.entries()) {
+    const st = state.tiles[i]
+    if (!st || st.owner !== playerId || !isBuyable(tile)) continue
+    total += st.mortgaged ? mortgageValue(tile.price) : tile.price
+    if (tile.kind === 'property' && st.houses > 0) {
+      total += st.houses * tile.houseCost
+    }
+  }
+  return total
+}
+
+function pickLeaderByNetWorth(board: Board, state: GameState): PlayerState | null {
+  const alive = activePlayers(state)
+  if (alive.length === 0) return null
+  let best = alive[0] as PlayerState
+  let bestWorth = computeNetWorth(board, state, best.id)
+  for (let i = 1; i < alive.length; i++) {
+    const cand = alive[i] as PlayerState
+    const worth = computeNetWorth(board, state, cand.id)
+    if (
+      worth > bestWorth ||
+      (worth === bestWorth && cand.cash > best.cash) ||
+      (worth === bestWorth && cand.cash === best.cash && cand.id < best.id)
+    ) {
+      best = cand
+      bestWorth = worth
+    }
+  }
+  return best
+}
+
+/**
+ * Re-seeds the PRNG after a host migration without altering cash, tiles,
+ * pending decisions, or sequence counter. Bumps `state.epoch`.
+ */
+export function reseedAfterMigration(game: Game, newSeed: number): Game {
+  const nextState = cloneValue(game.state)
+  nextState.rng = seedRng(newSeed)
+  nextState.epoch += 1
+  return { board: game.board, decks: game.decks, state: nextState }
+}
+
+function checkGameEnd(board: Board, state: GameState, events: GameEvent[]): boolean {
   const alive = activePlayers(state)
   if (alive.length === 1) {
     const winner = alive[0] as PlayerState
@@ -321,6 +373,20 @@ function checkGameEnd(state: GameState, events: GameEvent[]): boolean {
     state.resume = null
     events.push({ type: 'gameEnded', winner: winner.id, reason: 'lastStanding' })
     return true
+  }
+  const bkLimit = state.settings.bankruptciesToEnd
+  if (bkLimit > 0) {
+    const bankruptCount = state.players.length - alive.length
+    if (bankruptCount >= bkLimit) {
+      const winner = pickLeaderByNetWorth(board, state)
+      if (winner) {
+        state.winner = winner.id
+        state.pending = []
+        state.resume = null
+        events.push({ type: 'gameEnded', winner: winner.id, reason: 'bankruptcyLimit' })
+        return true
+      }
+    }
   }
   return false
 }
@@ -394,15 +460,26 @@ function bankruptPlayer(
   }
   state.pending = state.pending.filter((pend) => !('player' in pend && pend.player === playerId))
   events.push({ type: 'bankrupt', player: playerId, creditor })
-  checkGameEnd(state, events)
+  checkGameEnd(board, state, events)
 }
 
-function advanceTurn(state: GameState, events: GameEvent[]): void {
-  if (checkGameEnd(state, events)) return
+function advanceTurn(board: Board, state: GameState, events: GameEvent[]): void {
+  if (checkGameEnd(board, state, events)) return
   const prev = state.turn.player
   const prevPlayer = state.players[prev]
   if (prevPlayer) {
     prevPlayer.doubles = 0
+  }
+  const nextIndex = state.turn.index + 1
+  if (state.settings.turnLimit > 0 && nextIndex >= state.settings.turnLimit) {
+    const winner = pickLeaderByNetWorth(board, state)
+    if (winner) {
+      state.winner = winner.id
+      state.pending = []
+      state.resume = null
+      events.push({ type: 'gameEnded', winner: winner.id, reason: 'turnLimit' })
+      return
+    }
   }
   const count = state.players.length
   let next = (prev + 1) % count
@@ -411,7 +488,7 @@ function advanceTurn(state: GameState, events: GameEvent[]): void {
     if (candidate && candidate.status === 'active') break
     next = (next + 1) % count
   }
-  state.turn = { player: next, index: state.turn.index + 1 }
+  state.turn = { player: next, index: nextIndex }
   events.push({ type: 'turnStarted', player: next, index: state.turn.index })
   const nextPlayer = state.players[next] as PlayerState
   state.pending = [
@@ -424,6 +501,7 @@ function advanceTurn(state: GameState, events: GameEvent[]): void {
 }
 
 function finishTurnStep(
+  board: Board,
   state: GameState,
   events: GameEvent[],
   playerId: PlayerId,
@@ -432,12 +510,12 @@ function finishTurnStep(
   if (state.winner !== null) return
   const p = state.players[playerId]
   if (p?.status !== 'active') {
-    advanceTurn(state, events)
+    advanceTurn(board, state, events)
     return
   }
   if (p.inJail) {
     events.push({ type: 'turnEnded', player: playerId })
-    advanceTurn(state, events)
+    advanceTurn(board, state, events)
     return
   }
   if (grantExtraRoll && p.doubles > 0) {
@@ -448,6 +526,7 @@ function finishTurnStep(
 }
 
 function finishLandingOutcome(
+  board: Board,
   state: GameState,
   events: GameEvent[],
   playerId: PlayerId,
@@ -455,12 +534,12 @@ function finishLandingOutcome(
   grantExtraRoll: boolean,
 ): void {
   if (outcome === 'continue') {
-    finishTurnStep(state, events, playerId, grantExtraRoll)
+    finishTurnStep(board, state, events, playerId, grantExtraRoll)
   } else if (outcome === 'jailed') {
     events.push({ type: 'turnEnded', player: playerId })
-    advanceTurn(state, events)
+    advanceTurn(board, state, events)
   } else if (outcome === 'bankrupt' && state.winner === null) {
-    advanceTurn(state, events)
+    advanceTurn(board, state, events)
   }
 }
 
@@ -909,7 +988,7 @@ function finalizeAuction(
   const tp = state.players[turnPlayer]
   const grantExtra = Boolean(tp && tp.doubles > 0 && !tp.inJail && tp.status === 'active')
   void board
-  finishTurnStep(state, events, turnPlayer, grantExtra)
+  finishTurnStep(board, state, events, turnPlayer, grantExtra)
 }
 
 function findTrade(state: GameState): Extract<Pending, { kind: 'trade' }> | null {
@@ -1110,7 +1189,7 @@ export function apply(game: Game, command: Command): Step {
           events.push({ type: 'jailReleased', player: command.player, reason: 'doubles' })
           moveForward(board, state, events, command.player, sum, true)
           const outcome = resolveLanding(board, decks, state, events, command.player, sum, false)
-          finishLandingOutcome(state, events, command.player, outcome, false)
+          finishLandingOutcome(board, state, events, command.player, outcome, false)
         } else {
           player.jailAttempts += 1
           if (player.jailAttempts >= 3) {
@@ -1142,12 +1221,12 @@ export function apply(game: Game, command: Command): Step {
                 sum,
                 false,
               )
-              finishLandingOutcome(state, events, command.player, outcome, false)
+              finishLandingOutcome(board, state, events, command.player, outcome, false)
             } else if (fineResult === 'debt') {
               // Debt interrupted the forced move; store it to execute after payDebt.
               state.resume = { player: command.player, moveBy: sum }
             } else if (fineResult === 'bankrupt' && state.winner === null) {
-              advanceTurn(state, events)
+              advanceTurn(board, state, events)
             }
           } else {
             state.pending = [{ id: nextPendingId(state), kind: 'manage', player: command.player }]
@@ -1162,7 +1241,7 @@ export function apply(game: Game, command: Command): Step {
         if (player.doubles >= 3) {
           sendToJail(board, state, events, command.player, 'doubles')
           events.push({ type: 'turnEnded', player: command.player })
-          advanceTurn(state, events)
+          advanceTurn(board, state, events)
           break
         }
       } else {
@@ -1171,7 +1250,7 @@ export function apply(game: Game, command: Command): Step {
 
       moveForward(board, state, events, command.player, sum, true)
       const outcome = resolveLanding(board, decks, state, events, command.player, sum, doubles)
-      finishLandingOutcome(state, events, command.player, outcome, doubles)
+      finishLandingOutcome(board, state, events, command.player, outcome, doubles)
       break
     }
 
@@ -1231,7 +1310,7 @@ export function apply(game: Game, command: Command): Step {
         price: pend.price,
         via: 'buy',
       })
-      finishTurnStep(state, events, command.player, player.doubles > 0)
+      finishTurnStep(board, state, events, command.player, player.doubles > 0)
       break
     }
 
@@ -1259,7 +1338,7 @@ export function apply(game: Game, command: Command): Step {
           break
         }
       }
-      finishTurnStep(state, events, command.player, player.doubles > 0)
+      finishTurnStep(board, state, events, command.player, player.doubles > 0)
       break
     }
 
@@ -1433,9 +1512,9 @@ export function apply(game: Game, command: Command): Step {
         events.push({ type: 'jailReleased', player: command.player, reason: 'served' })
         moveForward(board, state, events, command.player, moveBy, true)
         const outcome = resolveLanding(board, decks, state, events, command.player, moveBy, false)
-        finishLandingOutcome(state, events, command.player, outcome, false)
+        finishLandingOutcome(board, state, events, command.player, outcome, false)
       } else {
-        finishTurnStep(state, events, command.player, player.doubles > 0)
+        finishTurnStep(board, state, events, command.player, player.doubles > 0)
       }
       break
     }
@@ -1447,7 +1526,7 @@ export function apply(game: Game, command: Command): Step {
       }
       bankruptPlayer(board, state, events, command.player, pend.creditor)
       if (state.winner === null) {
-        advanceTurn(state, events)
+        advanceTurn(board, state, events)
       }
       break
     }
@@ -1458,7 +1537,7 @@ export function apply(game: Game, command: Command): Step {
         throw new IllegalMoveError('cannot end turn right now', command)
       }
       events.push({ type: 'turnEnded', player: command.player })
-      advanceTurn(state, events)
+      advanceTurn(board, state, events)
       break
     }
 
@@ -1544,7 +1623,7 @@ export function apply(game: Game, command: Command): Step {
         offer: cloneTradeBundle(trade.offer),
         request: cloneTradeBundle(trade.request),
       })
-      state.pending = [{ id: nextPendingId(state), kind: 'manage', player: trade.from }]
+      state.pending = [{ id: nextPendingId(state), kind: 'manage', player: state.turn.player }]
       break
     }
 
@@ -1562,7 +1641,7 @@ export function apply(game: Game, command: Command): Step {
         from: trade.from,
         to: trade.to,
       })
-      state.pending = [{ id: nextPendingId(state), kind: 'manage', player: trade.from }]
+      state.pending = [{ id: nextPendingId(state), kind: 'manage', player: state.turn.player }]
       break
     }
 
@@ -1580,7 +1659,48 @@ export function apply(game: Game, command: Command): Step {
         from: trade.from,
         to: trade.to,
       })
-      state.pending = [{ id: nextPendingId(state), kind: 'manage', player: trade.from }]
+      state.pending = [{ id: nextPendingId(state), kind: 'manage', player: state.turn.player }]
+      break
+    }
+
+    case 'counterTrade': {
+      const trade = findTrade(state)
+      if (!trade || trade.id !== command.tradeId) {
+        throw new IllegalMoveError('no matching pending trade', command)
+      }
+      if (command.player !== trade.to) {
+        throw new IllegalMoveError('only the recipient may counter a trade', command)
+      }
+      if (isTradeBundleEmpty(command.offer) && isTradeBundleEmpty(command.request)) {
+        throw new IllegalMoveError('counter trade cannot be empty on both sides', command)
+      }
+      const nextTo = trade.from
+      validateTradeBundle(board, state, command.player, command.offer, command)
+      validateTradeBundle(board, state, nextTo, command.request, command)
+
+      const offer = cloneTradeBundle(command.offer)
+      const request = cloneTradeBundle(command.request)
+      const newTradeId = nextPendingId(state)
+      state.pending = [
+        {
+          id: newTradeId,
+          kind: 'trade',
+          player: nextTo,
+          from: command.player,
+          to: nextTo,
+          offer,
+          request,
+        },
+      ]
+      events.push({
+        type: 'tradeCountered',
+        tradeId: newTradeId,
+        previousTradeId: trade.id,
+        from: command.player,
+        to: nextTo,
+        offer: cloneTradeBundle(offer),
+        request: cloneTradeBundle(request),
+      })
       break
     }
   }

@@ -122,6 +122,13 @@ export type Command =
   | { type: 'acceptTrade'; player: PlayerId; tradeId: number }
   | { type: 'rejectTrade'; player: PlayerId; tradeId: number }
   | { type: 'cancelTrade'; player: PlayerId; tradeId: number }
+  | {
+      type: 'counterTrade'
+      player: PlayerId
+      tradeId: number
+      offer: TradeBundle
+      request: TradeBundle
+    }
 
 export type CashReason =
   | 'salary'
@@ -166,10 +173,23 @@ export type GameEvent =
   | { type: 'debtPaid'; player: PlayerId; creditor: Creditor; amount: number }
   | { type: 'bankrupt'; player: PlayerId; creditor: Creditor }
   | { type: 'turnEnded'; player: PlayerId }
-  | { type: 'gameEnded'; winner: PlayerId; reason: 'lastStanding' }
+  | {
+      type: 'gameEnded'
+      winner: PlayerId
+      reason: 'lastStanding' | 'turnLimit' | 'bankruptcyLimit'
+    }
   | {
       type: 'tradeProposed'
       tradeId: number
+      from: PlayerId
+      to: PlayerId
+      offer: TradeBundle
+      request: TradeBundle
+    }
+  | {
+      type: 'tradeCountered'
+      tradeId: number
+      previousTradeId: number
       from: PlayerId
       to: PlayerId
       offer: TradeBundle

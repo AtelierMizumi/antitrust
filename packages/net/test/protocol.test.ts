@@ -90,6 +90,16 @@ describe('protocol envelopes', () => {
         clientSeq: 5,
         command: { type: 'cancelTrade', player: 0, tradeId: 5 },
       }),
+      makeMessage('command', {
+        clientSeq: 6,
+        command: {
+          type: 'counterTrade',
+          player: 1,
+          tradeId: 5,
+          offer: { cash: 50, tiles: [3], jailCards: 0 },
+          request: { cash: 150, tiles: [1], jailCards: 0 },
+        },
+      }),
       makeMessage('snapshot', {
         seats,
         state: {
@@ -135,6 +145,17 @@ describe('protocol envelopes', () => {
           },
           { type: 'tradeRejected', tradeId: 6, from: 0, to: 1 },
           { type: 'tradeCancelled', tradeId: 7, from: 0, to: 1 },
+          {
+            type: 'tradeCountered',
+            tradeId: 8,
+            previousTradeId: 5,
+            from: 1,
+            to: 0,
+            offer: { cash: 50, tiles: [3], jailCards: 0 },
+            request: { cash: 150, tiles: [1], jailCards: 0 },
+          },
+          { type: 'gameEnded', winner: 0, reason: 'turnLimit' },
+          { type: 'gameEnded', winner: 1, reason: 'bankruptcyLimit' },
         ],
         playerId: 1,
         command: { type: 'acceptTrade', player: 1, tradeId: 5 },

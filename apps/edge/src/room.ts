@@ -10,6 +10,7 @@ interface PeerAttachment {
   peerId: string
   name: string
   isHost: boolean
+  joinOrder: number
 }
 
 function isPeerAttachment(value: unknown): value is PeerAttachment {
@@ -18,7 +19,8 @@ function isPeerAttachment(value: unknown): value is PeerAttachment {
   return (
     typeof rec.peerId === 'string' &&
     typeof rec.name === 'string' &&
-    typeof rec.isHost === 'boolean'
+    typeof rec.isHost === 'boolean' &&
+    typeof rec.joinOrder === 'number'
   )
 }
 
@@ -76,10 +78,40 @@ export class RoomSignalingDO extends DurableObject {
     return out
   }
 
+  private nextJoinOrder(existing?: PeerAttachment): number {
+    if (existing) return existing.joinOrder
+    let max = 0
+    for (const p of this.getPeers()) {
+      if (p.info.joinOrder > max) max = p.info.joinOrder
+    }
+    return max + 1
+  }
+
+  private handlePeerRemoved(removed: PeerAttachment | null): void {
+    if (!removed) return
+    const remaining = this.getPeers()
+    if (removed.isHost && remaining.length > 0 && !remaining.some((p) => p.info.isHost)) {
+      remaining.sort((a, b) => a.info.joinOrder - b.info.joinOrder)
+      const promoted = remaining[0]
+      if (promoted) {
+        promoted.info = { ...promoted.info, isHost: true }
+        promoted.ws.serializeAttachment(promoted.info)
+        const migMsg = makeMessage('hostMigration', { newHostPeerId: promoted.info.peerId })
+        for (const { ws } of remaining) {
+          sendJson(ws, migMsg)
+        }
+      }
+    }
+    this.broadcastRoster()
+  }
+
   private buildRoster(): Seat[] {
     const peers = this.getPeers()
-    // Keep host first so clients see a stable seat ordering.
-    peers.sort((a, b) => Number(b.info.isHost) - Number(a.info.isHost))
+    // Keep host first, then ascending joinOrder for stable seat ordering.
+    peers.sort(
+      (a, b) =>
+        Number(b.info.isHost) - Number(a.info.isHost) || a.info.joinOrder - b.info.joinOrder,
+    )
     return peers.map(({ info }) => ({
       peerId: info.peerId,
       name: info.name,
@@ -156,7 +188,8 @@ export class RoomSignalingDO extends DurableObject {
         }
 
         const isHost = existingSame ? existingSame.info.isHost : true
-        ws.serializeAttachment({ peerId, name, isHost } satisfies PeerAttachment)
+        const joinOrder = this.nextJoinOrder(existingSame?.info)
+        ws.serializeAttachment({ peerId, name, isHost, joinOrder } satisfies PeerAttachment)
         sendJson(ws, makeMessage('room:joined', { peerId, isHost }))
         this.broadcastRoster()
         return
@@ -178,24 +211,23 @@ export class RoomSignalingDO extends DurableObject {
         }
 
         const isHost = existingSame ? existingSame.info.isHost : false
+        const joinOrder = this.nextJoinOrder(existingSame?.info)
         if (existingSame && existingSame.ws !== ws) {
           existingSame.ws.serializeAttachment(null)
           closeSafe(existingSame.ws, 1000, 'replaced')
         }
 
-        ws.serializeAttachment({ peerId, name, isHost } satisfies PeerAttachment)
+        ws.serializeAttachment({ peerId, name, isHost, joinOrder } satisfies PeerAttachment)
         sendJson(ws, makeMessage('room:joined', { peerId, isHost }))
         this.broadcastRoster()
         return
       }
 
       case 'room:leave': {
-        const hadAttachment = readAttachment(ws) !== null
+        const removed = readAttachment(ws)
         ws.serializeAttachment(null)
         closeSafe(ws, 1000, 'left')
-        if (hadAttachment) {
-          this.broadcastRoster()
-        }
+        this.handlePeerRemoved(removed)
         return
       }
 
@@ -257,19 +289,15 @@ export class RoomSignalingDO extends DurableObject {
   }
 
   override async webSocketClose(ws: WebSocket): Promise<void> {
-    const hadAttachment = readAttachment(ws) !== null
+    const removed = readAttachment(ws)
     ws.serializeAttachment(null)
-    if (hadAttachment) {
-      this.broadcastRoster()
-    }
+    this.handlePeerRemoved(removed)
   }
 
   override async webSocketError(ws: WebSocket): Promise<void> {
-    const hadAttachment = readAttachment(ws) !== null
+    const removed = readAttachment(ws)
     ws.serializeAttachment(null)
     closeSafe(ws, 1011, 'socket_error')
-    if (hadAttachment) {
-      this.broadcastRoster()
-    }
+    this.handlePeerRemoved(removed)
   }
 }

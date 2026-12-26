@@ -439,4 +439,90 @@ describe('P2pRoomClient state machine', () => {
     guest.destroy()
     host.destroy()
   })
+
+  it('promotes guest to host on hostMigration mid-match, bumps epoch, converts departed host to bot, and applies commands', async () => {
+    const hub = new InMemoryHub()
+    const pool = createPairedRtcPool()
+    const guestSockets: HubSocket[] = []
+
+    const makeDeps = (peerId: string, recordGuest = false): P2pRoomDeps => ({
+      origin: 'http://localhost:5173',
+      createSocket: () => {
+        const s = hub.createSocket()
+        if (recordGuest) guestSockets.push(s)
+        return s
+      },
+      rtcFactory: pool.rtcFactory,
+      fetchIce: async () => [],
+      getPeerId: () => peerId,
+      setTimeout: (fn, ms) => Number(globalThis.setTimeout(fn, Math.min(ms, 5))),
+      clearTimeout: (id) => globalThis.clearTimeout(id),
+      setInterval: () => 1,
+      clearInterval: () => {},
+    })
+
+    const state: {
+      guestSnap: P2pRoomSnapshot | null
+      guestGame: Game | null
+      migrated: Array<{ name: string; isMe: boolean }>
+    } = {
+      guestSnap: null,
+      guestGame: null,
+      migrated: [],
+    }
+
+    const host = new P2pRoomClient({ onSnapshot: () => {} }, makeDeps('peer_host_1'))
+    const guest = new P2pRoomClient(
+      {
+        onSnapshot: (s) => {
+          state.guestSnap = s
+        },
+        onGameState: (g) => {
+          state.guestGame = g
+        },
+        onHostMigrated: (name, isMe) => {
+          state.migrated.push({ name, isMe })
+        },
+      },
+      makeDeps('peer_guest_2', true),
+    )
+
+    await host.createRoom('Host', 'MIG123')
+    await flush()
+    await guest.joinRoom('Guest', 'MIG123')
+    await flush()
+
+    host.startMatch([], classicMode.settings, 77)
+    await flush()
+    const initialEpoch = state.guestGame?.state.epoch ?? 0
+
+    // Simulate Host departing and edge broadcasting hostMigration + updated roster
+    host.leaveRoom()
+    await flush()
+    const guestWs = guestSockets.at(-1)
+    guestWs?.deliver(
+      makeMessage('roster', {
+        seats: [
+          { peerId: 'peer_guest_2', name: 'Guest', isHost: true, isBot: false, playerId: null },
+        ],
+      }),
+    )
+    guestWs?.deliver(makeMessage('hostMigration', { newHostPeerId: 'peer_guest_2' }))
+    await flush()
+
+    expect(state.guestSnap?.isHost).toBe(true)
+    expect(state.guestSnap?.hostPresent).toBe(true)
+    expect(state.migrated).toEqual([{ name: 'Guest', isMe: true }])
+    expect(state.guestGame?.state.epoch).toBe(initialEpoch + 1)
+    // Departed host player (id 0) becomes a bot so the match continues seamlessly!
+    expect(state.guestGame?.state.players[0]?.isBot).toBe(true)
+
+    // Newly promoted host can immediately apply commands locally
+    guest.sendCommand({ type: 'roll', player: 0 })
+    await flush()
+    expect(state.guestGame?.state.seq).toBe(1)
+
+    guest.destroy()
+    host.destroy()
+  })
 })

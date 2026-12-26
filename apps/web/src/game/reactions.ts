@@ -73,6 +73,7 @@ function eventPriority(ev: GameEvent): number {
       return 3
     case 'bought':
     case 'tradeProposed':
+    case 'tradeCountered':
     case 'tradeRejected':
     case 'tradeCancelled':
     case 'cardDrawn':

@@ -32,6 +32,15 @@ describe('renderEvent trade events', () => {
       },
       { type: 'tradeRejected', tradeId: 1, from: 0, to: 1 },
       { type: 'tradeCancelled', tradeId: 1, from: 0, to: 1 },
+      {
+        type: 'tradeCountered',
+        tradeId: 2,
+        previousTradeId: 1,
+        from: 1,
+        to: 0,
+        offer: { cash: 0, tiles: [1], jailCards: 0 },
+        request: { cash: 150, tiles: [], jailCards: 0 },
+      },
       { type: 'cash', player: 0, amount: -100, reason: 'trade' },
     ]
 

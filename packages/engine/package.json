@@ -1,6 +1,6 @@
 {
   "name": "@antitrust/engine",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Deterministic, I/O-free rules engine. Same seed + same commands = same state.",

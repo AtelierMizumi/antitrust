@@ -2,17 +2,18 @@
 
 [![CI](https://github.com/AtelierMizumi/antitrust/actions/workflows/ci.yml/badge.svg)](https://github.com/AtelierMizumi/antitrust/actions/workflows/ci.yml)
 
-**Play live:** [https://antitrust-edge.thuanc177.workers.dev](https://antitrust-edge.thuanc177.workers.dev)
+**Play live:** [https://antitrust.minhthuan.dev](https://antitrust.minhthuan.dev)
 
 Antitrust is a deterministic multiplayer property-trading board game for **2–30 players** that runs right in your browser — no downloads, no sign-ups, and no authoritative server storing your match. Pull up a chair around a sunlit 3D tabletop in **Hồ Hoàn Kiếm Park**, switch mid-match to an **Old Quarter Café** at night or a **Red River Rooftop** at sunset, shake physical 3D dice, peel cards to reveal them, bid in sealed auctions, and trade deeds with friends or smart bots.
 
-## Features (v1.0.0)
+## Features (v1.1.0)
 
 - **Living Tabletop 3D UI (`apps/web`)**: Full-viewport Three.js tabletop with smooth pan/zoom/orbit camera, automatic 2D fallback if WebGL is unavailable, and three live-switchable scenes (**Công viên Hồ Hoàn Kiếm**, **Cà phê Phố Cổ**, **Sân thượng Sông Hồng**).
-- **Tactile party-game juice**: Hold-to-shake 3D dice throw, drag-to-peel Luck/Market card reveals, animated pawn hop arcs, pulsing active-turn halo, Web Audio foley (with mute toggle), inline SVG reaction bubbles, and full Vietnamese / English (`vi`/`en`) support.
-- **Pure deterministic rules engine (`@antitrust/engine`)**: Supports 2–30 players on the 40-tile Hanoi board with seeded xoshiro128\*\* PRNG, exact integer money conservation (`sum(cash) + pot + bank === 0`), sealed-bid auctions, even building, mortgages, jail, and **player-to-player trading** (`proposeTrade` / `acceptTrade` / `rejectTrade` / `cancelTrade`).
+- **Tactile party-game juice**: Hold-to-shake 3D dice throw, drag-to-peel Luck/Market card reveals, animated pawn hop arcs, pulsing active-turn halo, floating cash deltas (`+$200` / `-$450`), procedural Web Audio scene ambience & foley (with mute toggles), confetti celebration & net-worth podium, inline SVG reaction bubbles, and full Vietnamese / English (`vi`/`en`) support.
+- **Quick Match & anti-stall pacing**: Choose Classic or Quick Match (`quickMode`: 36-turn / bankruptcy limit with net-worth scoring), configurable online turn timer (`Tắt`/`30s`/`45s`/`60s`) with safe deterministic fallback, and inline quick actions (`Xây`/`Bán nhà`/`Cầm cố`/`Chuộc lại`/`Gạ đổi ô này`) right inside the 3D tile popover.
+- **Pure deterministic rules engine (`@antitrust/engine`)**: Supports 2–30 players on the 40-tile Hanoi board with seeded xoshiro128\*\* PRNG, exact integer money conservation (`sum(cash) + pot + bank === 0`), sealed-bid auctions, even building, mortgages, jail, and **player-to-player trading with counter-offers** (`proposeTrade` / `counterTrade` / `acceptTrade` / `rejectTrade` / `cancelTrade`).
 - **Smart bots (`@antitrust/bots`)**: `easy`, `normal`, and `hard` policies with color-group ROI valuation, 2d6 threat-based cash reserves, sealed auction bidding, smart debt liquidation, and **trade negotiation**.
-- **Serverless P2P multiplayer (`@antitrust/net` + `@antitrust/edge`)**: Create a room and share `?room=CODE` — peers connect directly via WebRTC star DataChannels with replica hash verification, desync self-healing, rate-limited chat & reactions, and a stateless Cloudflare Worker + Durable Object signaling relay.
+- **Serverless P2P multiplayer with Host Migration (`@antitrust/net` + `@antitrust/edge`)**: Create a room and share `?room=CODE` — peers connect directly via WebRTC star DataChannels with replica hash verification, desync self-healing, automatic host migration on disconnect (`RoomSignalingDO` + `P2pRoomClient`), rate-limited chat & reactions, and a stateless Cloudflare Worker + Durable Object signaling relay.
 
 ## Architecture
 
@@ -78,6 +79,6 @@ See [docs/deploy-cloudflare.md](./docs/deploy-cloudflare.md) for TURN/CORS secre
 ## Roadmap
 
 - **v0** — Local play vs bots on the deterministic engine, wire protocol + host/peer session core, initial static web client.
-- **v1.0.0 (live)** — _Living Tabletop_ 3D UI with 3 switchable scenes, smart `@antitrust/bots`, live WebRTC star P2P rooms on stateless Cloudflare Workers, player-to-player trading, automated CI/CD, and single-origin Cloudflare deploy.
-- **v1.1** — Configurable online turn timer (AFK guard), floating cash deltas (`+$200` / `-$450`), direct quick actions on tile popover, and trade counter-offers.
-- **v2** — Host migration on disconnect, balance simulation harness, custom mode/board editor.
+- **v1.0.0** — _Living Tabletop_ 3D UI with 3 switchable scenes, smart `@antitrust/bots`, live WebRTC star P2P rooms on stateless Cloudflare Workers, player-to-player trading, automated CI/CD, and single-origin Cloudflare deploy.
+- **v1.1.0 (live)** — Custom domain (`antitrust.minhthuan.dev`), Quick Match mode with net-worth podium & confetti, procedural Web Audio scene ambience, configurable online turn timer (AFK guard), floating cash deltas (`+$200` / `-$450`), direct quick actions on tile popover, trade counter-offers, and automatic host migration on disconnect.
+- **v2** — Balance simulation harness, custom mode/board editor.

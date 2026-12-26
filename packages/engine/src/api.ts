@@ -4,6 +4,8 @@ export {
   type Game,
   IllegalMoveError,
   legalMoves,
+  playerNetWorth,
+  reseedAfterMigration,
   type Step,
   tradableTiles,
 } from './engine'

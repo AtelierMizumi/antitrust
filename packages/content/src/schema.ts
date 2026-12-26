@@ -111,6 +111,12 @@ export const SettingsSchema = z.object({
   /** Declining to buy sends the tile to a sealed-bid auction. */
   auction: z.boolean(),
   jailFine: money,
+  /** Optional match turn cap (`0` = unlimited). */
+  turnLimit: z.number().int().min(0).max(500).default(0),
+  /** End match after this many bankruptcies (`0` = last standing only). */
+  bankruptciesToEnd: z.number().int().min(0).max(29).default(0),
+  /** Optional per-turn countdown in seconds enforced by UI/host (`0` = off). */
+  turnTimerSeconds: z.number().int().min(0).max(180).default(0),
 })
 export type Settings = z.infer<typeof SettingsSchema>
 

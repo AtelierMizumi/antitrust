@@ -1,8 +1,9 @@
-import type { Game, TileIndex } from '@antitrust/engine'
+import type { Command, Game, PlayerId, TileIndex } from '@antitrust/engine'
 import { useEffect } from 'react'
 import { getDeedInfo } from '../game/deedInfo'
 import { formatMoney } from '../game/money'
-import type { Lang } from '../i18n'
+import { checkTileAction } from '../game/tileActions'
+import type { Lang, TKey } from '../i18n'
 import { pickText, t } from '../i18n'
 import { PawnSvg, UiIcon } from './SvgIcons'
 
@@ -10,6 +11,11 @@ interface DeedPopoverProps {
   game: Game
   tileIndex: TileIndex
   lang: Lang
+  activePlayer?: PlayerId | null
+  canManage?: boolean
+  canLiquidate?: boolean
+  onCommand?: (cmd: Command) => void
+  onTradeTile?: (ownerId: PlayerId, tileIndex: TileIndex) => void
   onClose: () => void
 }
 
@@ -28,7 +34,17 @@ function RentRow({ label, amount, active }: { label: string; amount: string; act
   )
 }
 
-export function DeedPopover({ game, tileIndex, lang, onClose }: DeedPopoverProps) {
+export function DeedPopover({
+  game,
+  tileIndex,
+  lang,
+  activePlayer = null,
+  canManage = false,
+  canLiquidate = false,
+  onCommand,
+  onTradeTile,
+  onClose,
+}: DeedPopoverProps) {
   const deed = getDeedInfo(game, tileIndex)
 
   useEffect(() => {
@@ -308,6 +324,104 @@ export function DeedPopover({ game, tileIndex, lang, onClose }: DeedPopoverProps
             {t(lang, deed.deck === 'luck' ? 'deed.deckLuck' : 'deed.deckMarket')}
           </div>
         )}
+
+        {/* Direct quick actions on the inspected 3D tile */}
+        {owner &&
+          activePlayer !== null &&
+          (deed.kind === 'property' || deed.kind === 'rail' || deed.kind === 'utility') &&
+          (() => {
+            const isMine = owner.id === activePlayer
+            if (isMine && (canManage || canLiquidate) && onCommand) {
+              const buildChk = checkTileAction(game, activePlayer, tileIndex, 'build')
+              const sellChk = checkTileAction(game, activePlayer, tileIndex, 'sellHouses')
+              const mortChk = checkTileAction(game, activePlayer, tileIndex, 'mortgage')
+              const unmortChk = checkTileAction(game, activePlayer, tileIndex, 'unmortgage')
+              return (
+                <div className="flex flex-col gap-1.5 rounded-xl border-2 border-line bg-white/80 p-2.5">
+                  <div className="text-[11px] font-bold text-ink-soft">
+                    {t(lang, 'deed.quickActions')}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {deed.kind === 'property' && canManage && (
+                      <button
+                        type="button"
+                        disabled={!buildChk.ok}
+                        title={buildChk.reasonKey ? t(lang, buildChk.reasonKey as TKey) : undefined}
+                        onClick={() =>
+                          onCommand({ type: 'build', player: activePlayer, tile: tileIndex })
+                        }
+                        className="btn-tactile btn-tactile-felt flex-1 px-2.5 py-1.5 text-xs"
+                      >
+                        {t(lang, 'manage.build')}
+                      </button>
+                    )}
+                    {deed.kind === 'property' && (
+                      <button
+                        type="button"
+                        disabled={!sellChk.ok}
+                        title={sellChk.reasonKey ? t(lang, sellChk.reasonKey as TKey) : undefined}
+                        onClick={() =>
+                          onCommand({ type: 'sellHouses', player: activePlayer, tile: tileIndex })
+                        }
+                        className="btn-tactile btn-tactile-neutral flex-1 px-2.5 py-1.5 text-xs"
+                      >
+                        {t(lang, 'manage.sell')}
+                      </button>
+                    )}
+                    {isMortgaged ? (
+                      canManage && (
+                        <button
+                          type="button"
+                          disabled={!unmortChk.ok}
+                          title={
+                            unmortChk.reasonKey ? t(lang, unmortChk.reasonKey as TKey) : undefined
+                          }
+                          onClick={() =>
+                            onCommand({
+                              type: 'unmortgage',
+                              player: activePlayer,
+                              tile: tileIndex,
+                            })
+                          }
+                          className="btn-tactile btn-tactile-primary flex-1 px-2.5 py-1.5 text-xs"
+                        >
+                          {t(lang, 'manage.unmortgage')}
+                        </button>
+                      )
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!mortChk.ok}
+                        title={mortChk.reasonKey ? t(lang, mortChk.reasonKey as TKey) : undefined}
+                        onClick={() =>
+                          onCommand({ type: 'mortgage', player: activePlayer, tile: tileIndex })
+                        }
+                        className="btn-tactile btn-tactile-danger flex-1 px-2.5 py-1.5 text-xs"
+                      >
+                        {t(lang, 'manage.mortgage')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )
+            }
+            if (!isMine && canManage && owner.status === 'active' && onTradeTile) {
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onTradeTile(owner.id, tileIndex)
+                    onClose()
+                  }}
+                  className="btn-tactile btn-tactile-primary inline-flex w-full items-center justify-center gap-1.5 py-2 text-xs"
+                >
+                  <UiIcon name="trade" className="h-4 w-4" />
+                  {t(lang, 'deed.tradeThisTile')}
+                </button>
+              )
+            }
+            return null
+          })()}
 
         <button
           type="button"

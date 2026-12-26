@@ -136,4 +136,53 @@ describe('bot trade evaluation', () => {
       tradeId: mono.tradeId,
     })
   })
+
+  it('evaluates countered trades when a counterTrade flips back to the bot', () => {
+    const g0 = groupTileIndices(0)
+    const t0 = g0[0] as number
+    const price = tilePrice(t0)
+
+    const init = createGame({
+      modeId: 'classic',
+      board: classicBoard,
+      decks: classicDecks,
+      settings: { ...classicMode.settings, maxPlayers: 30 },
+      players: [
+        { id: 0, name: 'Bot', isBot: true },
+        { id: 1, name: 'Human', isBot: false },
+      ],
+      seed: 202,
+    })
+    const st = JSON.parse(JSON.stringify(init.game.state)) as Game['state']
+    st.pending = [{ id: 1, kind: 'manage', player: 0 }]
+    st.tiles[t0] = { owner: 1, mortgaged: false, houses: 0 }
+    const startGame: Game = { ...init.game, state: st }
+
+    // Bot proposes $10 for tile t0; human counters asking $25 for tile t0 (still way under value)
+    const proposed = apply(startGame, {
+      type: 'proposeTrade',
+      player: 0,
+      to: 1,
+      offer: { cash: 10, tiles: [], jailCards: 0 },
+      request: { cash: 0, tiles: [t0], jailCards: 0 },
+    })
+    const t1 = proposed.game.state.pending[0]
+    if (t1?.kind !== 'trade') throw new Error('expected trade')
+
+    const countered = apply(proposed.game, {
+      type: 'counterTrade',
+      player: 1,
+      tradeId: t1.id,
+      offer: { cash: 0, tiles: [t0], jailCards: 0 },
+      request: { cash: Math.max(25, Math.floor(price * 0.4)), tiles: [], jailCards: 0 },
+    })
+    const t2 = countered.game.state.pending[0]
+    if (t2?.kind !== 'trade') throw new Error('expected countered trade')
+
+    expect(botCommand(countered.game, 0, 'normal')).toEqual({
+      type: 'acceptTrade',
+      player: 0,
+      tradeId: t2.id,
+    })
+  })
 })

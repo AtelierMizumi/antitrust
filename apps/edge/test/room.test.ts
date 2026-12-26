@@ -303,13 +303,15 @@ describe('antitrust edge signaling worker', () => {
     }
   })
 
-  it('rejects joins into a hostless room after host leaves (no ghost rooms)', async () => {
-    const hostWs = await openRoomSocket('GST001')
-    const guestWs = await openRoomSocket('GST001')
-    const lateWs = await openRoomSocket('GST001')
+  it('migrates host to earliest-joined guest on host leave and allows new joins', async () => {
+    const hostWs = await openRoomSocket('MIG001')
+    const guest1Ws = await openRoomSocket('MIG001')
+    const guest2Ws = await openRoomSocket('MIG001')
+    const lateWs = await openRoomSocket('MIG001')
     try {
       const hostRead = createReader(hostWs)
-      const guestRead = createReader(guestWs)
+      const g1Read = createReader(guest1Ws)
+      const g2Read = createReader(guest2Ws)
       const lateRead = createReader(lateWs)
 
       hostWs.send(
@@ -318,40 +320,84 @@ describe('antitrust edge signaling worker', () => {
       await hostRead.next()
       await hostRead.next()
 
-      guestWs.send(
-        encodeMessage(makeMessage('room:join', { name: 'Guest', peerId: 'peer_guest_2' })),
+      guest1Ws.send(
+        encodeMessage(makeMessage('room:join', { name: 'Guest1', peerId: 'peer_guest_1' })),
       )
-      await guestRead.next()
-      await guestRead.next()
+      await g1Read.next()
+      await g1Read.next()
       await hostRead.next()
 
-      // Host leaves -> remaining guest sees roster with no host
+      guest2Ws.send(
+        encodeMessage(makeMessage('room:join', { name: 'Guest2', peerId: 'peer_guest_2' })),
+      )
+      await g2Read.next()
+      await g2Read.next()
+      await g1Read.next()
+      await hostRead.next()
+
+      // Host leaves -> Guest1 (earliest) is promoted to host
       const hostClosed = waitForClose(hostWs)
       hostWs.send(encodeMessage(makeMessage('room:leave', {})))
       await hostClosed
 
-      const hostlessRoster = await guestRead.next()
-      expect(hostlessRoster.type).toBe('roster')
-      if (hostlessRoster.type === 'roster') {
-        expect(hostlessRoster.payload.seats.some((s) => s.isHost)).toBe(false)
+      const g1Mig = await g1Read.next()
+      const g2Mig = await g2Read.next()
+      expect(g1Mig).toEqual(makeMessage('hostMigration', { newHostPeerId: 'peer_guest_1' }))
+      expect(g2Mig).toEqual(makeMessage('hostMigration', { newHostPeerId: 'peer_guest_1' }))
+
+      const g1Roster = await g1Read.next()
+      const g2Roster = await g2Read.next()
+      expect(g1Roster.type).toBe('roster')
+      expect(g2Roster).toEqual(g1Roster)
+      if (g1Roster.type === 'roster') {
+        expect(g1Roster.payload.seats[0]?.peerId).toBe('peer_guest_1')
+        expect(g1Roster.payload.seats[0]?.isHost).toBe(true)
+        expect(g1Roster.payload.seats[1]?.peerId).toBe('peer_guest_2')
+        expect(g1Roster.payload.seats[1]?.isHost).toBe(false)
       }
 
-      // Third peer cannot join the hostless room
+      // Late joiner can now join the migrated room
       lateWs.send(encodeMessage(makeMessage('room:join', { name: 'Late', peerId: 'peer_late_3' })))
-      const err = await lateRead.next()
-      expect(err.type).toBe('error')
-      if (err.type === 'error') {
-        expect(err.payload.code).toBe('room_not_found')
-        expect(err.payload.fatal).toBe(true)
+      const lateJoined = await lateRead.next()
+      expect(lateJoined).toEqual(
+        makeMessage('room:joined', { peerId: 'peer_late_3', isHost: false }),
+      )
+      await lateRead.next()
+      await g1Read.next()
+      await g2Read.next()
+
+      // When ALL peers leave, room becomes empty and rejects joins with room_not_found
+      const c1 = waitForClose(guest1Ws)
+      const c2 = waitForClose(guest2Ws)
+      const c3 = waitForClose(lateWs)
+      guest1Ws.send(encodeMessage(makeMessage('room:leave', {})))
+      guest2Ws.send(encodeMessage(makeMessage('room:leave', {})))
+      lateWs.send(encodeMessage(makeMessage('room:leave', {})))
+      await Promise.all([c1, c2, c3])
+
+      const afterEmptyWs = await openRoomSocket('MIG001')
+      try {
+        const afterEmptyRead = createReader(afterEmptyWs)
+        afterEmptyWs.send(
+          encodeMessage(makeMessage('room:join', { name: 'After', peerId: 'peer_after_4' })),
+        )
+        const err = await afterEmptyRead.next()
+        expect(err.type).toBe('error')
+        if (err.type === 'error') {
+          expect(err.payload.code).toBe('room_not_found')
+          expect(err.payload.fatal).toBe(true)
+        }
+      } finally {
+        afterEmptyWs.close()
       }
     } finally {
-      try {
-        hostWs.close()
-      } catch {
-        // already closed
+      for (const s of [hostWs, guest1Ws, guest2Ws, lateWs]) {
+        try {
+          s.close()
+        } catch {
+          // already closed
+        }
       }
-      guestWs.close()
-      lateWs.close()
     }
   })
 

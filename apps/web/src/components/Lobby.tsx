@@ -1,5 +1,5 @@
 import type { Settings } from '@antitrust/content'
-import { classicMode } from '@antitrust/content'
+import { classicMode, MODES } from '@antitrust/content'
 import { useRef, useState } from 'react'
 import { tokenColor, tokenName } from '../game/board'
 import { ENVIRONMENTS, type EnvironmentId, getEnvironment } from '../game/environments'
@@ -31,20 +31,38 @@ interface LobbyProps {
   chatUnread: number
   onSeatsChange: (seats: Seat[]) => void
   onSettingsChange: (settings: Settings) => void
+  modeId?: string
+  onModeIdChange?: (modeId: string) => void
   onEnvironmentChange: (env: EnvironmentId) => void
   onStart: () => void
 }
 
 const NUMBER_FIELDS: Array<{
-  key: 'startingCash' | 'goSalary' | 'landOnGoBonus' | 'jailFine'
-  label: 'lobby.s_startingCash' | 'lobby.s_goSalary' | 'lobby.s_landOnGoBonus' | 'lobby.s_jailFine'
+  key:
+    | 'startingCash'
+    | 'goSalary'
+    | 'landOnGoBonus'
+    | 'jailFine'
+    | 'turnLimit'
+    | 'bankruptciesToEnd'
+  label:
+    | 'lobby.s_startingCash'
+    | 'lobby.s_goSalary'
+    | 'lobby.s_landOnGoBonus'
+    | 'lobby.s_jailFine'
+    | 'lobby.s_turnLimit'
+    | 'lobby.s_bankruptciesToEnd'
   step: number
 }> = [
   { key: 'startingCash', label: 'lobby.s_startingCash', step: 100 },
   { key: 'goSalary', label: 'lobby.s_goSalary', step: 50 },
   { key: 'landOnGoBonus', label: 'lobby.s_landOnGoBonus', step: 50 },
   { key: 'jailFine', label: 'lobby.s_jailFine', step: 10 },
+  { key: 'turnLimit', label: 'lobby.s_turnLimit', step: 4 },
+  { key: 'bankruptciesToEnd', label: 'lobby.s_bankruptciesToEnd', step: 1 },
 ]
+
+const TIMER_PRESETS = [0, 30, 45, 60] as const
 
 const TOGGLE_FIELDS: Array<{
   key: 'freeParkingJackpot' | 'doubleRentOnFullSet' | 'evenBuild' | 'auction'
@@ -96,6 +114,8 @@ export function Lobby({
   chatUnread,
   onSeatsChange,
   onSettingsChange,
+  modeId = classicMode.id,
+  onModeIdChange,
   onEnvironmentChange,
   onStart,
 }: LobbyProps) {
@@ -667,10 +687,41 @@ export function Lobby({
         <section className="paper-card flex w-full flex-col gap-4 rounded-2xl p-5 lg:w-[370px]">
           <div className="rounded-xl border-2 border-felt bg-felt p-4 text-paper shadow-[0_3px_0_#192d25]">
             <div className="text-xs font-bold text-gold-bright">{t(lang, 'lobby.modeTitle')}</div>
-            <div className="font-display mt-0.5 text-lg font-extrabold">
-              {pickText(classicMode.name, lang)}
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {MODES.map((preset) => {
+                const active = modeId === preset.id
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={!rulesEditable}
+                    onClick={() => {
+                      playSound('click', muted)
+                      onModeIdChange?.(preset.id)
+                      onSettingsChange({ ...preset.settings })
+                    }}
+                    className={`rounded-xl border-2 px-3 py-2 text-left transition ${
+                      active
+                        ? 'border-gold-bright bg-gold-bright text-ink shadow-[0_2px_0_#b5811b]'
+                        : 'border-paper/25 bg-paper/10 text-paper hover:border-paper/60'
+                    } disabled:cursor-not-allowed disabled:opacity-65`}
+                  >
+                    <div className="font-display text-sm font-extrabold">
+                      {pickText(preset.name, lang)}
+                    </div>
+                    <div
+                      className={`mt-0.5 text-[10px] font-semibold leading-snug ${
+                        active ? 'text-ink/80' : 'text-paper/75'
+                      }`}
+                    >
+                      {preset.settings.turnLimit > 0
+                        ? t(lang, 'lobby.modeQuickBadge', { n: preset.settings.turnLimit })
+                        : pickText(preset.tagline, lang)}
+                    </div>
+                  </button>
+                )
+              })}
             </div>
-            <p className="mt-1 text-xs text-paper/85">{pickText(classicMode.tagline, lang)}</p>
             <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] font-bold">
               <span className="tnum rounded-full bg-paper/15 px-2.5 py-0.5 text-paper">
                 {t(lang, 'lobby.modeSummaryCash', {
@@ -682,24 +733,14 @@ export function Lobby({
                   amount: formatMoney(settings.goSalary, lang),
                 })}
               </span>
-              {settings.auction && (
-                <span className="rounded-full bg-paper/15 px-2.5 py-0.5 text-paper">
-                  {t(lang, 'lobby.modeSummaryAuction')}
-                </span>
-              )}
-              {settings.evenBuild && (
-                <span className="rounded-full bg-paper/15 px-2.5 py-0.5 text-paper">
-                  {t(lang, 'lobby.modeSummaryEven')}
-                </span>
-              )}
               {settings.freeParkingJackpot && (
                 <span className="rounded-full bg-gold-bright px-2.5 py-0.5 text-ink">
                   {t(lang, 'lobby.modeSummaryJackpot')}
                 </span>
               )}
-              {settings.doubleRentOnFullSet && (
-                <span className="rounded-full bg-paper/15 px-2.5 py-0.5 text-paper">
-                  {t(lang, 'lobby.modeSummaryDoubleRent')}
+              {settings.turnTimerSeconds > 0 && (
+                <span className="tnum rounded-full bg-paper/20 px-2.5 py-0.5 text-paper">
+                  {t(lang, 'hud.timerSeconds', { s: settings.turnTimerSeconds })}
                 </span>
               )}
             </div>
@@ -737,6 +778,37 @@ export function Lobby({
                 />
               </label>
             ))}
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-semibold text-ink-soft">
+              {t(lang, 'lobby.s_turnTimerSeconds')}
+            </span>
+            <div className="grid grid-cols-4 gap-1.5">
+              {TIMER_PRESETS.map((secs) => {
+                const active = settings.turnTimerSeconds === secs
+                return (
+                  <button
+                    key={secs}
+                    type="button"
+                    disabled={!rulesEditable}
+                    onClick={() => {
+                      playSound('click', muted)
+                      onSettingsChange({ ...settings, turnTimerSeconds: secs })
+                    }}
+                    className={`tnum rounded-xl border-2 px-2 py-1.5 text-xs font-extrabold transition ${
+                      active
+                        ? 'border-ink bg-grass text-felt shadow-[0_2px_0_#1f2933]'
+                        : 'border-line bg-white/85 text-ink-soft hover:border-ink/60'
+                    } disabled:opacity-60`}
+                  >
+                    {secs === 0
+                      ? t(lang, 'lobby.timerOff')
+                      : t(lang, 'hud.timerSeconds', { s: secs })}
+                  </button>
+                )
+              })}
+            </div>
           </div>
 
           <div className="flex flex-col gap-2">

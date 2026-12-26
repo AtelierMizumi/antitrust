@@ -53,6 +53,7 @@ export function soundForEvents(events: readonly GameEvent[]): SoundEffect | null
         break
       case 'cardDrawn':
       case 'tradeProposed':
+      case 'tradeCountered':
         found.add('card')
         break
       case 'tradeAccepted':

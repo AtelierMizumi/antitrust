@@ -2,7 +2,8 @@
 
 Antitrust ships as a **single-origin Cloudflare Worker** (`@antitrust/edge`):
 
-- **Live URL**: [https://antitrust-edge.thuanc177.workers.dev](https://antitrust-edge.thuanc177.workers.dev)
+- **Live URL**: [https://antitrust.minhthuan.dev](https://antitrust.minhthuan.dev) (`workers.dev` and preview URLs are disabled by default when custom domain `routes` are configured without `workers_dev = true`).
+- **Custom domain**: Configured via `routes = [{ pattern = "antitrust.minhthuan.dev", custom_domain = true }]` in `apps/edge/wrangler.toml`.
 - **Static SPA assets** (`apps/web/dist`) are served from `[assets]` with `not_found_handling = "single-page-application"`.
 - **API & WebSocket signaling routes** (`/health`, `/turn`, `/rooms/*`) run the Worker first via `run_worker_first`.
 - **Room signaling** uses a SQLite-backed Durable Object (`RoomSignalingDO`) with WebSocket Hibernation. **No authoritative `GameState` lives on the server.**
@@ -63,7 +64,7 @@ pnpm --filter @antitrust/edge exec wrangler secret put ALLOWED_ORIGINS
 ```
 
 - **`TURN_KEY_ID` / `TURN_API_TOKEN`**: Cloudflare Calls TURN key credentials used to mint short-lived (24h) ICE server credentials.
-- **`ALLOWED_ORIGINS`**: Comma-separated origin allowlist for `/turn` CORS and `Origin` checks (for example `https://antitrust-edge.thuanc177.workers.dev`). When TURN credentials are configured and `ALLOWED_ORIGINS` is unset, `/turn` accepts same-origin requests only.
+- **`ALLOWED_ORIGINS`**: Comma-separated origin allowlist for `/turn` CORS and `Origin` checks (for example `https://antitrust.minhthuan.dev`). When TURN credentials are configured and `ALLOWED_ORIGINS` is unset, `/turn` accepts same-origin requests only.
 
 ## Tests & dry-run
 

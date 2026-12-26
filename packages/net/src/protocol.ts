@@ -189,6 +189,13 @@ export const CommandSchema = z.discriminatedUnion('type', [
     player: PlayerIdSchema,
     tradeId: z.number().int(),
   }),
+  z.object({
+    type: z.literal('counterTrade'),
+    player: PlayerIdSchema,
+    tradeId: z.number().int(),
+    offer: TradeBundleSchema,
+    request: TradeBundleSchema,
+  }),
 ]) satisfies z.ZodType<Command>
 
 const CashReasonSchema = z.enum([
@@ -324,11 +331,20 @@ export const GameEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('gameEnded'),
     winner: PlayerIdSchema,
-    reason: z.literal('lastStanding'),
+    reason: z.enum(['lastStanding', 'turnLimit', 'bankruptcyLimit']),
   }),
   z.object({
     type: z.literal('tradeProposed'),
     tradeId: z.number().int(),
+    from: PlayerIdSchema,
+    to: PlayerIdSchema,
+    offer: TradeBundleSchema,
+    request: TradeBundleSchema,
+  }),
+  z.object({
+    type: z.literal('tradeCountered'),
+    tradeId: z.number().int(),
+    previousTradeId: z.number().int(),
     from: PlayerIdSchema,
     to: PlayerIdSchema,
     offer: TradeBundleSchema,

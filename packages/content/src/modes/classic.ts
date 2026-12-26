@@ -21,8 +21,38 @@ export const classicMode: Mode = ModeSchema.parse({
     evenBuild: true,
     auction: true,
     jailFine: 50,
+    turnLimit: 0,
+    bankruptciesToEnd: 0,
+    turnTimerSeconds: 0,
   },
 })
+
+/** Fast-paced party preset: richer start, jackpot pot, turn limit, and 1-bankruptcy finish. */
+export const quickMode: Mode = ModeSchema.parse({
+  id: 'quick',
+  name: { vi: 'Chơi nhanh', en: 'Quick Match' },
+  tagline: {
+    vi: '15–20 phút bùng nổ: vốn dày, hũ bạc, giới hạn 36 lượt và đếm giờ 45s.',
+    en: 'Fast 15–20 min match: bigger bankroll, jackpot pot, 36-turn cap & 45s timer.',
+  },
+  boardId: 'hanoi',
+  settings: {
+    maxPlayers: 4,
+    startingCash: 2000,
+    goSalary: 300,
+    landOnGoBonus: 200,
+    freeParkingJackpot: true,
+    doubleRentOnFullSet: true,
+    evenBuild: true,
+    auction: true,
+    jailFine: 50,
+    turnLimit: 36,
+    bankruptciesToEnd: 1,
+    turnTimerSeconds: 45,
+  },
+})
+
+export const MODES: readonly Mode[] = [classicMode, quickMode]
 
 export const classicBoard = BoardSchema.parse(hanoiBoard)
 export const classicDecks = DecksSchema.parse(defaultDecks)

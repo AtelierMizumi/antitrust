@@ -15,6 +15,8 @@ import { SceneSwitcher } from './components/SceneSwitcher'
 import { UiIcon, type UiIconName } from './components/SvgIcons'
 import { TableSeats } from './components/TableSeats'
 import { TradeComposeModal, TradeIncomingModal } from './components/TradeModal'
+import { AmbienceController } from './game/ambience'
+import { type CashDelta, extractCashDeltas } from './game/cashDeltas'
 import { nextActor, openAuction, openTrade, pendingFor } from './game/deriveMoves'
 import { type EnvironmentId, loadSavedEnvironment, saveEnvironment } from './game/environments'
 import { type LogEntry, renderEvent } from './game/eventText'
@@ -32,6 +34,7 @@ import {
   type SeatReaction,
 } from './game/reactions'
 import { playSound, soundForEvents } from './game/sound'
+import { timeoutCommandFor } from './game/timeoutFallback'
 import type { BotDifficulty, Seat } from './game/types'
 import { type Lang, nextLang, t } from './i18n'
 import type { DiceRollInput } from './scene/TabletopEngine'
@@ -73,14 +76,22 @@ export function App() {
   const initialRoomCode = useMemo(() => parseRoomCodeFromSearch(window.location.search), [])
   const [lang, setLang] = useState<Lang>('vi')
   const [muted, setMuted] = useState(false)
+  const [ambienceOn, setAmbienceOn] = useState(false)
   const [environment, setEnvironment] = useState<EnvironmentId>(() => loadSavedEnvironment())
   const [lobbyMode, setLobbyMode] = useState<LobbyMode>(initialRoomCode ? 'online' : 'local')
+  const [modeId, setModeId] = useState<string>(classicMode.id)
   const [seats, setSeats] = useState<Seat[]>(DEFAULT_SEATS)
   const [settings, setSettings] = useState<Settings>({ ...classicMode.settings })
   const [game, setGame] = useState<Game | null>(null)
+  const [endReason, setEndReason] = useState<'lastStanding' | 'turnLimit' | 'bankruptcyLimit'>(
+    'lastStanding',
+  )
   const [logs, setLogs] = useState<LogEntry[]>([])
   const [banner, setBanner] = useState<LogEntry | null>(null)
+  const [migrationNotice, setMigrationNotice] = useState<string | null>(null)
   const [reactions, setReactions] = useState<SeatReaction[]>([])
+  const [cashDeltas, setCashDeltas] = useState<CashDelta[]>([])
+  const [turnSecondsLeft, setTurnSecondsLeft] = useState<number | null>(null)
   const [chatMessages, setChatMessages] = useState<ChatEntry[]>([])
   const [chatUnread, setChatUnread] = useState(0)
   const [chatOpen, setChatOpen] = useState(false)
@@ -93,16 +104,19 @@ export function App() {
   const [manageOpen, setManageOpen] = useState(false)
   const [tradeOpen, setTradeOpen] = useState(false)
   const [tradeTargetId, setTradeTargetId] = useState<PlayerId | null>(null)
+  const [tradeInitialTiles, setTradeInitialTiles] = useState<TileIndex[]>([])
   const [historyOpen, setHistoryOpen] = useState(false)
   const [selectedTile, setSelectedTile] = useState<TileIndex | null>(null)
   const [activeCard, setActiveCard] = useState<Card | null>(null)
   const logSeq = useRef(0)
   const chatSeq = useRef(0)
   const reactionSeq = useRef(0)
+  const cashDeltaSeq = useRef(0)
   const moveSeq = useRef(0)
   const rollSeq = useRef(0)
   const pendingRollPower = useRef(0.6)
   const reactionTimers = useRef<number[]>([])
+  const ambienceRef = useRef<AmbienceController | null>(null)
   const p2pRef = useRef<P2pRoomClient | null>(null)
   const chatOpenRef = useRef(chatOpen)
   const myPlayerIdRef = useRef<PlayerId | null>(null)
@@ -131,10 +145,32 @@ export function App() {
     reactionTimers.current.push(timerId)
   }, [])
 
+  const pushTimedCashDeltas = useCallback((items: CashDelta[]) => {
+    if (items.length === 0) return
+    setCashDeltas((prev) => [
+      ...prev.filter((p) => !items.some((i) => i.player === p.player)),
+      ...items,
+    ])
+    const ids = new Set(items.map((d) => d.id))
+    const timerId = window.setTimeout(() => {
+      setCashDeltas((prev) => prev.filter((d) => !ids.has(d.id)))
+    }, 1850)
+    reactionTimers.current.push(timerId)
+  }, [])
+
+  useEffect(() => {
+    if (!ambienceRef.current) {
+      ambienceRef.current = new AmbienceController()
+    }
+    ambienceRef.current.sync(ambienceOn, muted, environment)
+  }, [ambienceOn, muted, environment])
+
   useEffect(() => {
     return () => {
       for (const id of reactionTimers.current) window.clearTimeout(id)
       reactionTimers.current = []
+      ambienceRef.current?.dispose()
+      ambienceRef.current = null
       p2pRef.current?.destroy()
       p2pRef.current = null
     }
@@ -158,7 +194,11 @@ export function App() {
     logSeq.current = 0
     setLogs([])
     setBanner(null)
+    setMigrationNotice(null)
     setReactions([])
+    setCashDeltas([])
+    setEndReason('lastStanding')
+    setTurnSecondsLeft(null)
     setLastMoved(null)
     setDiceRoll(null)
     setRollChargePower(0)
@@ -166,6 +206,7 @@ export function App() {
     setManageOpen(false)
     setTradeOpen(false)
     setTradeTargetId(null)
+    setTradeInitialTiles([])
     setHistoryOpen(false)
     setSelectedTile(null)
   }, [])
@@ -248,10 +289,22 @@ export function App() {
         pushTimedReactions(newReactions)
       }
 
+      const newDeltas = extractCashDeltas(events, cashDeltaSeq.current)
+      if (newDeltas.length > 0) {
+        cashDeltaSeq.current += newDeltas.length
+        pushTimedCashDeltas(newDeltas)
+      }
+
+      for (const ev of events) {
+        if (ev.type === 'gameEnded') {
+          setEndReason(ev.reason)
+        }
+      }
+
       const sfx = soundForEvents(events)
       if (sfx) playSound(sfx, muted)
     },
-    [lang, muted, humanIds, pushTimedReactions],
+    [lang, muted, humanIds, pushTimedReactions, pushTimedCashDeltas],
   )
 
   appendEventsRef.current = appendEvents
@@ -271,6 +324,15 @@ export function App() {
       onReturnToLobby: () => {
         setGame(null)
         resetMatchUiState()
+      },
+      onHostMigrated: (newHostName, isMe) => {
+        setMigrationNotice(
+          isMe
+            ? t(lang, 'p2p.hostMigratedMe')
+            : t(lang, 'p2p.hostMigratedOther', { name: newHostName }),
+        )
+        const timerId = window.setTimeout(() => setMigrationNotice(null), 4500)
+        reactionTimers.current.push(timerId)
       },
       onEvents: (events, prevGame, nextGame) => {
         if (prevGame) {
@@ -308,7 +370,7 @@ export function App() {
     })
     p2pRef.current = client
     return client
-  }, [resetMatchUiState, pushTimedReactions])
+  }, [resetMatchUiState, pushTimedReactions, lang])
 
   // Sync host bot configuration whenever seats change in lobby
   useEffect(() => {
@@ -507,7 +569,13 @@ export function App() {
     [game, activeHuman],
   )
   const handleQuickTrade = useCallback((playerId: PlayerId) => {
+    setTradeInitialTiles([])
     setTradeTargetId(playerId)
+    setTradeOpen(true)
+  }, [])
+  const handleTradeTile = useCallback((ownerId: PlayerId, tileIndex: TileIndex) => {
+    setTradeTargetId(ownerId)
+    setTradeInitialTiles([tileIndex])
     setTradeOpen(true)
   }, [])
   const handleEnvironmentChange = useCallback((nextEnv: EnvironmentId) => {
@@ -519,6 +587,49 @@ export function App() {
     const p = pendingFor(game, activeHuman)
     return p?.kind === 'debt' ? p : null
   }, [game, activeHuman])
+
+  // Per-turn countdown timer (enforced locally or by the P2P host).
+  const turnTimerSeconds = game?.state.settings.turnTimerSeconds ?? 0
+  const gameSeq = game?.state.seq ?? -1
+  useEffect(() => {
+    if (!game || game.state.winner !== null || turnTimerSeconds <= 0) {
+      setTurnSecondsLeft(null)
+      return
+    }
+    let remaining = turnTimerSeconds
+    setTurnSecondsLeft(remaining)
+    const canEnforce = !isOnline || Boolean(p2pSnap?.isHost)
+    const interval = window.setInterval(() => {
+      remaining -= 1
+      if (remaining > 0) {
+        setTurnSecondsLeft(remaining)
+        return
+      }
+      setTurnSecondsLeft(0)
+      window.clearInterval(interval)
+      if (!canEnforce) return
+      if (!isOnline && activeCard !== null) return
+      const auction = openAuction(game)
+      if (auction) {
+        const missing = auction.eligible.find((id) => auction.responses[id] === undefined)
+        if (missing !== undefined) {
+          runCommand({ type: 'pass', player: missing })
+        }
+        return
+      }
+      const actor = nextActor(game)
+      if (actor === null) return
+      const actorPlayer = game.state.players[actor]
+      if (!actorPlayer || actorPlayer.isBot) return
+      const fallback = timeoutCommandFor(game, actor)
+      if (fallback) {
+        setBanner({ id: `timeout-${gameSeq}`, icon: 'info', text: t(lang, 'hud.timeoutAuto') })
+        runCommand(fallback, fallback.type === 'roll' ? { rollPower: 0.6 } : undefined)
+      }
+    }, 1000)
+    return () => window.clearInterval(interval)
+    // Intentionally re-arm whenever gameSeq advances.
+  }, [game, gameSeq, turnTimerSeconds, isOnline, p2pSnap?.isHost, activeCard, lang, runCommand])
 
   // Notify player gently when it becomes their turn online.
   const prevActiveHumanRef = useRef<PlayerId | null>(null)
@@ -591,7 +702,11 @@ export function App() {
       <header className="pointer-events-none fixed inset-x-0 top-0 z-30 px-2.5 pt-2.5 sm:px-4">
         <div className="pointer-events-auto mx-auto flex h-11 max-w-[1380px] flex-nowrap items-center justify-between gap-2 rounded-2xl border-2 border-ink bg-paper/95 px-2.5 shadow-[0_3px_0_#b59268] backdrop-blur-sm sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 border-ink bg-coral text-ink">
+            <span
+              className={`h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 border-ink bg-coral text-ink ${
+                game ? 'hidden sm:inline-flex' : 'inline-flex'
+              }`}
+            >
               <UiIcon name="dice" className="h-4 w-4" />
             </span>
             <span
@@ -662,6 +777,37 @@ export function App() {
                 )}
               </button>
             )}
+            {game && game.state.settings.turnLimit > 0 && (
+              <span className="tnum hidden items-center rounded-full border border-ink/30 bg-paper-warm px-2 py-0.5 text-[11px] font-extrabold text-ink md:inline-flex">
+                {t(lang, 'hud.turnProgress', {
+                  current: Math.min(game.state.turn.index + 1, game.state.settings.turnLimit),
+                  max: game.state.settings.turnLimit,
+                })}
+              </span>
+            )}
+            {game && turnSecondsLeft !== null && game.state.winner === null && (
+              <span
+                className={`tnum hidden items-center gap-1 rounded-full border-2 border-ink px-2 py-0.5 text-[11px] font-extrabold sm:inline-flex ${
+                  turnSecondsLeft <= 10 ? 'bg-debt text-white' : 'bg-gold-bright/80 text-ink'
+                }`}
+              >
+                <UiIcon name="clock" className="h-3 w-3" />
+                {t(lang, 'hud.timerSeconds', { s: turnSecondsLeft })}
+              </span>
+            )}
+            {game && (
+              <button
+                type="button"
+                aria-label={t(lang, ambienceOn ? 'hud.ambienceOn' : 'hud.ambienceOff')}
+                title={t(lang, ambienceOn ? 'hud.ambienceOn' : 'hud.ambienceOff')}
+                onClick={() => setAmbienceOn((a) => !a)}
+                className={`btn-tactile inline-flex items-center justify-center px-2 py-1 text-xs ${
+                  ambienceOn ? 'btn-tactile-felt' : 'btn-tactile-neutral'
+                }`}
+              >
+                <UiIcon name="music" className="h-3.5 w-3.5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setMuted((m) => !m)}
@@ -713,6 +859,8 @@ export function App() {
             chatUnread={chatUnread}
             onSeatsChange={setSeats}
             onSettingsChange={setSettings}
+            modeId={modeId}
+            onModeIdChange={setModeId}
             onEnvironmentChange={handleEnvironmentChange}
             onStart={startGame}
           />
@@ -732,6 +880,7 @@ export function App() {
                 humanIds={humanIds}
                 hostPlayerId={isOnline ? (p2pSnap?.hostPlayerId ?? null) : null}
                 reactions={reactions}
+                cashDeltas={cashDeltas}
                 layout="strip"
                 canTradeWith={canQuickTradeWith}
                 onQuickTrade={handleQuickTrade}
@@ -749,6 +898,7 @@ export function App() {
                 humanIds={humanIds}
                 hostPlayerId={isOnline ? (p2pSnap?.hostPlayerId ?? null) : null}
                 reactions={reactions}
+                cashDeltas={cashDeltas}
                 layout="rail"
                 canTradeWith={canQuickTradeWith}
                 onQuickTrade={handleQuickTrade}
@@ -766,6 +916,7 @@ export function App() {
                 humanIds={humanIds}
                 hostPlayerId={isOnline ? (p2pSnap?.hostPlayerId ?? null) : null}
                 reactions={reactions}
+                cashDeltas={cashDeltas}
                 layout="rail"
                 canTradeWith={canQuickTradeWith}
                 onQuickTrade={handleQuickTrade}
@@ -775,6 +926,12 @@ export function App() {
 
           {/* Bottom-center compact event banner + one-tap reactions + tactile ActionBar */}
           <div className="pointer-events-none fixed inset-x-0 bottom-3 z-20 flex flex-col items-center gap-2 px-3 sm:bottom-4">
+            {migrationNotice && (
+              <div className="banner-in pointer-events-auto rounded-full border-2 border-ink bg-gold-bright px-3.5 py-1 text-xs font-extrabold text-ink shadow-[0_3px_0_#9b6e43]">
+                {migrationNotice}
+              </div>
+            )}
+
             {isOnline && p2pSnap && !p2pSnap.isHost && !p2pSnap.hostPresent && (
               <div className="pointer-events-auto flex items-center gap-2 rounded-full border-2 border-debt-dark bg-paper px-3 py-1 text-xs font-bold text-debt shadow-[0_3px_0_#991b1b]">
                 <span>{t(lang, 'p2p.hostDisconnected')}</span>
@@ -789,6 +946,16 @@ export function App() {
             )}
 
             <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {turnSecondsLeft !== null && game.state.winner === null && (
+                <span
+                  className={`tnum pointer-events-auto inline-flex items-center gap-1 rounded-full border-2 border-ink px-2 py-0.5 text-[11px] font-extrabold shadow-[0_2px_0_#9b6e43] sm:hidden ${
+                    turnSecondsLeft <= 10 ? 'bg-debt text-white' : 'bg-gold-bright text-ink'
+                  }`}
+                >
+                  <UiIcon name="clock" className="h-3 w-3" />
+                  {t(lang, 'hud.timerSeconds', { s: turnSecondsLeft })}
+                </span>
+              )}
               <div
                 key={banner?.id ?? 'empty'}
                 className="banner-in pointer-events-auto flex max-w-[440px] items-center gap-2 rounded-full border-2 border-ink bg-paper/95 px-3 py-1 text-xs font-semibold text-ink shadow-[0_3px_0_#b59268]"
@@ -854,6 +1021,7 @@ export function App() {
                 onRollChargeChange={setRollChargePower}
                 onOpenManage={() => setManageOpen(true)}
                 onOpenTrade={() => {
+                  setTradeInitialTiles([])
                   setTradeTargetId(null)
                   setTradeOpen(true)
                 }}
@@ -868,6 +1036,11 @@ export function App() {
           game={game}
           tileIndex={selectedTile}
           lang={lang}
+          activePlayer={activeHuman}
+          canManage={activeHuman !== null && pendingFor(game, activeHuman)?.kind === 'manage'}
+          canLiquidate={activeHuman !== null && pendingFor(game, activeHuman)?.kind === 'debt'}
+          onCommand={runCommand}
+          onTradeTile={handleTradeTile}
           onClose={() => setSelectedTile(null)}
         />
       )}
@@ -910,12 +1083,14 @@ export function App() {
             game={game}
             from={activeHuman}
             initialTarget={tradeTargetId}
+            initialRequestTiles={tradeInitialTiles}
             lang={lang}
             muted={muted}
             onCommand={runCommand}
             onClose={() => {
               setTradeOpen(false)
               setTradeTargetId(null)
+              setTradeInitialTiles([])
             }}
           />
         )}
@@ -958,6 +1133,7 @@ export function App() {
         <GameOverModal
           game={game}
           lang={lang}
+          endReason={endReason}
           canPlayAgain={!isOnline || Boolean(p2pSnap?.isHost)}
           onPlayAgain={startGame}
           onBackToLobby={handleBackToLobby}

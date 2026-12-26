@@ -1,9 +1,11 @@
 import type { Command, Game, Pending, PlayerId } from '@antitrust/engine'
+import { playerNetWorth } from '@antitrust/engine'
 import { useEffect, useState } from 'react'
 import { formatMoney } from '../game/money'
 import { houseRefund, listManagedTiles, unmortgageCost } from '../game/tileActions'
 import type { Lang, TKey } from '../i18n'
 import { pickText, t } from '../i18n'
+import { ConfettiOverlay } from './ConfettiOverlay'
 import { PawnSvg, UiIcon } from './SvgIcons'
 
 interface ManageModalProps {
@@ -412,6 +414,7 @@ export function DebtModal({ game, debt, lang, onCommand }: DebtModalProps) {
 interface GameOverModalProps {
   game: Game
   lang: Lang
+  endReason?: 'lastStanding' | 'turnLimit' | 'bankruptcyLimit'
   canPlayAgain?: boolean
   onPlayAgain: () => void
   onBackToLobby: () => void
@@ -420,15 +423,19 @@ interface GameOverModalProps {
 export function GameOverModal({
   game,
   lang,
+  endReason = 'lastStanding',
   canPlayAgain = true,
   onPlayAgain,
   onBackToLobby,
 }: GameOverModalProps) {
   const winner = game.state.winner !== null ? game.state.players[game.state.winner] : undefined
-  const ranked = [...game.state.players].sort((a, b) => {
-    if (a.status !== b.status) return a.status === 'active' ? -1 : 1
-    return b.cash - a.cash
-  })
+  const ranked = [...game.state.players]
+    .map((p) => ({ p, worth: playerNetWorth(game, p.id) }))
+    .sort((a, b) => {
+      if (a.p.status !== b.p.status) return a.p.status === 'active' ? -1 : 1
+      if (b.worth !== a.worth) return b.worth - a.worth
+      return b.p.cash - a.p.cash
+    })
 
   return (
     <div
@@ -437,35 +444,48 @@ export function GameOverModal({
       aria-labelledby="gameover-modal-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-[2px]"
     >
-      <div className="pop-in paper-card flex w-full max-w-md flex-col gap-4 rounded-2xl p-6 text-center">
+      <ConfettiOverlay />
+      <div className="pop-in paper-card relative z-10 flex w-full max-w-md flex-col gap-4 rounded-2xl p-6 text-center">
         <div className="mx-auto inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-gold-bright px-3 py-1 text-xs font-extrabold text-ink">
           <UiIcon name="win" className="h-4 w-4" />
           <span>{t(lang, 'gameover.title')}</span>
         </div>
-        <div className="flex flex-col items-center gap-2">
+        <div className="flex flex-col items-center gap-1.5">
           {winner && <PawnSvg token={winner.token} color={winner.color} size={46} />}
           <h3 id="gameover-modal-title" className="font-display text-2xl font-extrabold text-ink">
             {t(lang, 'gameover.winner', { name: winner?.name ?? '?' })}
           </h3>
+          <p className="text-xs font-semibold text-ink-soft">
+            {t(lang, `gameover.reason_${endReason}` as TKey)}
+          </p>
         </div>
         <div className="flex flex-col gap-1.5 text-left">
           <div className="text-xs font-bold text-ink-soft">{t(lang, 'gameover.standings')}</div>
-          {ranked.map((p, idx) => (
+          {ranked.map(({ p, worth }, idx) => (
             <div
               key={p.id}
-              className="flex items-center justify-between rounded-xl border-2 border-line bg-white/85 px-3 py-2 text-sm"
+              className="flex items-center justify-between gap-2 rounded-xl border-2 border-line bg-white/85 px-3 py-2 text-sm"
             >
-              <span className="flex items-center gap-2">
-                <span className="tnum w-5 text-xs font-extrabold text-ink-soft">#{idx + 1}</span>
-                <PawnSvg token={p.token} color={p.color} size={22} />
-                <span className="font-bold text-ink">{p.name}</span>
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="tnum w-5 shrink-0 text-xs font-extrabold text-ink-soft">
+                  #{idx + 1}
+                </span>
+                <PawnSvg token={p.token} color={p.color} size={22} className="shrink-0" />
+                <span className="truncate font-bold text-ink">{p.name}</span>
               </span>
-              <span
-                className={`tnum font-extrabold ${
-                  p.status === 'bankrupt' ? 'text-debt' : 'text-cash'
-                }`}
-              >
-                {p.status === 'bankrupt' ? t(lang, 'panel.bankrupt') : formatMoney(p.cash, lang)}
+              <span className="flex shrink-0 flex-col items-end">
+                <span
+                  className={`tnum font-extrabold ${
+                    p.status === 'bankrupt' ? 'text-debt' : 'text-cash'
+                  }`}
+                >
+                  {p.status === 'bankrupt' ? t(lang, 'panel.bankrupt') : formatMoney(worth, lang)}
+                </span>
+                {p.status !== 'bankrupt' && (
+                  <span className="tnum text-[10px] font-semibold text-ink-soft">
+                    {t(lang, 'trade.cash')}: {formatMoney(p.cash, lang)}
+                  </span>
+                )}
               </span>
             </div>
           ))}

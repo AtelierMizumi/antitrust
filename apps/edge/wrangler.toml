@@ -2,8 +2,12 @@ name = "antitrust-edge"
 main = "src/index.ts"
 compatibility_date = "2025-12-01"
 
+routes = [
+  { pattern = "antitrust.minhthuan.dev", custom_domain = true },
+]
+
 # Serve the built SPA from the same origin as the signaling Worker.
-# Run `pnpm build` before `pnpm --filter @antitrust/edge deploy`.
+# Run `pnpm build` before `pnpm --filter @antitrust/edge run deploy`.
 [assets]
 directory = "../web/dist"
 binding = "ASSETS"

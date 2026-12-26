@@ -436,6 +436,28 @@
   animation: cloud-drift 18s ease-in-out infinite;
 }
 
+@keyframes cash-float {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.85);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.06);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(-18px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-28px) scale(0.95);
+  }
+}
+.cash-float {
+  animation: cash-float 1.75s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 /* Environment overrides for the 2D fallback tabletop */
 [data-env="cafe-evening"] .oak-frame {
   background-color: #6a4228;
@@ -515,6 +537,7 @@
   .pop-in,
   .banner-in,
   .reaction-pop,
+  .cash-float,
   .card-flip {
     animation-duration: 0.01ms;
     animation-iteration-count: 1;

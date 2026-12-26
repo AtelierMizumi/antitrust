@@ -43,6 +43,12 @@ const vi = {
   'lobby.s_doubleRentOnFullSet': 'Đủ bộ màu ×2 tiền thuê',
   'lobby.s_evenBuild': 'Xây nhà đều trong nhóm',
   'lobby.s_auction': 'Từ chối mua → đấu giá kín',
+  'lobby.s_turnLimit': 'Giới hạn số lượt (0 = không)',
+  'lobby.s_bankruptciesToEnd': 'Số người phá sản để hết ván',
+  'lobby.s_turnTimerSeconds': 'Đồng hồ mỗi lượt (giây)',
+  'lobby.unlimited': 'Không giới hạn',
+  'lobby.timerOff': 'Tắt',
+  'lobby.modeQuickBadge': 'Nhanh · {n} lượt',
   'lobby.start': 'Bắt đầu',
 
   'board.goSalary': 'Lương {amount}/vòng',
@@ -106,6 +112,8 @@ const vi = {
   'deed.clickHint': 'Chạm vào ô để xem sổ đỏ',
   'deed.deckLuck': 'Rút một thẻ từ chồng Vận may.',
   'deed.deckMarket': 'Rút một thẻ từ chồng Thị trường.',
+  'deed.quickActions': 'Thao tác nhanh',
+  'deed.tradeThisTile': 'Gạ đổi ô này',
 
   'reaction.ouch': 'Đau ví!',
   'reaction.celebrate': 'Tuyệt vời!',
@@ -212,7 +220,17 @@ const vi = {
   'gameover.back': 'Về sảnh chờ',
   'gameover.again': 'Chơi ván mới',
   'gameover.waitHost': 'Đang chờ chủ bàn mở ván mới…',
+  'gameover.netWorth': 'Tổng tài sản {amount}',
+  'gameover.reason_lastStanding': 'Người cuối cùng trụ lại trên bàn!',
+  'gameover.reason_turnLimit': 'Hết số lượt — thắng theo tổng tài sản!',
+  'gameover.reason_bankruptcyLimit': 'Đủ số người phá sản — thắng theo tổng tài sản!',
   'tabletop.loading': 'Đang chuẩn bị bàn chơi 3D…',
+
+  'hud.turnProgress': 'Lượt {current}/{max}',
+  'hud.timerSeconds': '{s}s',
+  'hud.ambienceOn': 'Tắt âm nền',
+  'hud.ambienceOff': 'Bật âm nền',
+  'hud.timeoutAuto': 'Hết giờ — tự động thực hiện lượt!',
 
   'chat.title': 'Trò chuyện',
   'chat.open': 'Chat',
@@ -243,6 +261,8 @@ const vi = {
   'p2p.connectedPeers': '{n} P2P',
   'p2p.waitingHost': 'Đang chờ chủ bàn bắt đầu…',
   'p2p.hostDisconnected': 'Chủ bàn đã rời phòng hoặc mất kết nối.',
+  'p2p.hostMigratedMe': 'Chủ bàn cũ đã rời — bạn giờ là Chủ bàn mới!',
+  'p2p.hostMigratedOther': 'Chủ bàn đã chuyển sang {name}.',
   'p2p.yourTurn': 'Đến lượt bạn!',
   'p2p.roleHost': 'Chủ bàn',
   'p2p.roleGuest': 'Khách',
@@ -308,6 +328,7 @@ const vi = {
   'log.tradeAccepted': '{to} đồng ý giao dịch với {from}',
   'log.tradeRejected': '{to} từ chối giao dịch từ {from}',
   'log.tradeCancelled': '{from} huỷ đề nghị giao dịch với {to}',
+  'log.tradeCountered': '{from} đề xuất ngược lại với {to}',
 
   'trade.title': 'Đề nghị giao dịch',
   'trade.incomingTitle': '{name} muốn giao dịch với bạn',
@@ -330,6 +351,9 @@ const vi = {
   'trade.quickWith': 'Giao dịch với {name}',
   'trade.none': 'Không có',
   'trade.mortgagedWarn': 'Đang cầm cố',
+  'trade.counter': 'Đề xuất lại',
+  'trade.counterTitle': 'Trả giá ngược cho {name}',
+  'trade.sendCounter': 'Gửi đề xuất lại',
 }
 
 export type TKey = keyof typeof vi
@@ -372,6 +396,12 @@ const en: Record<TKey, string> = {
   'lobby.s_doubleRentOnFullSet': 'Double rent on full set',
   'lobby.s_evenBuild': 'Even build within a group',
   'lobby.s_auction': 'Decline → sealed auction',
+  'lobby.s_turnLimit': 'Turn limit (0 = unlimited)',
+  'lobby.s_bankruptciesToEnd': 'Bankruptcies to end (0 = last)',
+  'lobby.s_turnTimerSeconds': 'Turn timer (seconds)',
+  'lobby.unlimited': 'Unlimited',
+  'lobby.timerOff': 'Off',
+  'lobby.modeQuickBadge': 'Quick · {n} turns',
   'lobby.start': 'Start',
 
   'board.goSalary': 'Salary {amount}/lap',
@@ -435,6 +465,8 @@ const en: Record<TKey, string> = {
   'deed.clickHint': 'Tap any tile to inspect its deed',
   'deed.deckLuck': 'Draw a card from the Luck deck.',
   'deed.deckMarket': 'Draw a card from the Market deck.',
+  'deed.quickActions': 'Quick actions',
+  'deed.tradeThisTile': 'Trade for this tile',
 
   'reaction.ouch': 'Ouch!',
   'reaction.celebrate': 'Nice!',
@@ -541,7 +573,17 @@ const en: Record<TKey, string> = {
   'gameover.back': 'Back to lobby',
   'gameover.again': 'Play again',
   'gameover.waitHost': 'Waiting for the host to start a new game…',
+  'gameover.netWorth': 'Net worth {amount}',
+  'gameover.reason_lastStanding': 'Last player standing!',
+  'gameover.reason_turnLimit': 'Turn limit reached — highest net worth wins!',
+  'gameover.reason_bankruptcyLimit': 'Bankruptcy limit reached — highest net worth wins!',
   'tabletop.loading': 'Setting up 3D tabletop…',
+
+  'hud.turnProgress': 'Turn {current}/{max}',
+  'hud.timerSeconds': '{s}s',
+  'hud.ambienceOn': 'Mute ambience',
+  'hud.ambienceOff': 'Play ambience',
+  'hud.timeoutAuto': 'Time’s up — auto-played turn!',
 
   'chat.title': 'Chat',
   'chat.open': 'Chat',
@@ -572,6 +614,8 @@ const en: Record<TKey, string> = {
   'p2p.connectedPeers': '{n} P2P',
   'p2p.waitingHost': 'Waiting for the host to start…',
   'p2p.hostDisconnected': 'The host has left or disconnected.',
+  'p2p.hostMigratedMe': 'Previous host left — you are now the Host!',
+  'p2p.hostMigratedOther': 'Host migrated to {name}.',
   'p2p.yourTurn': 'Your turn!',
   'p2p.roleHost': 'Host',
   'p2p.roleGuest': 'Guest',
@@ -637,6 +681,7 @@ const en: Record<TKey, string> = {
   'log.tradeAccepted': '{to} accepts {from}’s trade offer',
   'log.tradeRejected': '{to} declines {from}’s trade offer',
   'log.tradeCancelled': '{from} cancels the trade with {to}',
+  'log.tradeCountered': '{from} sends a counter-offer to {to}',
 
   'trade.title': 'Propose a trade',
   'trade.incomingTitle': '{name} wants to trade',
@@ -659,6 +704,9 @@ const en: Record<TKey, string> = {
   'trade.quickWith': 'Trade with {name}',
   'trade.none': 'Nothing',
   'trade.mortgagedWarn': 'Mortgaged',
+  'trade.counter': 'Counter',
+  'trade.counterTitle': 'Counter-offer to {name}',
+  'trade.sendCounter': 'Send counter',
 }
 
 export function interpolate(template: string, params?: Record<string, string | number>): string {

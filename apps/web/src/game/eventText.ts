@@ -214,6 +214,11 @@ export function renderEvent(game: Game, event: GameEvent, lang: Lang): Omit<LogE
         icon: 'trade',
         text: t(lang, 'log.tradeCancelled', { from: name(event.from), to: name(event.to) }),
       }
+    case 'tradeCountered':
+      return {
+        icon: 'trade',
+        text: t(lang, 'log.tradeCountered', { from: name(event.from), to: name(event.to) }),
+      }
   }
 }
 
