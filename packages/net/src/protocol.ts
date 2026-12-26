@@ -66,6 +66,12 @@ const TileStateSchema = z.looseObject({
   houses: z.number().int().min(0).max(5),
 })
 
+const TradeBundleSchema = z.object({
+  cash: z.number().int().nonnegative(),
+  tiles: z.array(z.number().int().nonnegative()),
+  jailCards: z.number().int().nonnegative(),
+})
+
 const PendingSchema = z.discriminatedUnion('kind', [
   z.object({ id: z.number().int(), kind: z.literal('roll'), player: PlayerIdSchema }),
   z.object({ id: z.number().int(), kind: z.literal('jail'), player: PlayerIdSchema }),
@@ -91,6 +97,15 @@ const PendingSchema = z.discriminatedUnion('kind', [
     player: PlayerIdSchema,
     creditor: CreditorSchema,
     amount: z.number().int(),
+  }),
+  z.object({
+    id: z.number().int(),
+    kind: z.literal('trade'),
+    player: PlayerIdSchema,
+    from: PlayerIdSchema,
+    to: PlayerIdSchema,
+    offer: TradeBundleSchema,
+    request: TradeBundleSchema,
   }),
 ])
 
@@ -152,6 +167,28 @@ export const CommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('payDebt'), player: PlayerIdSchema }),
   z.object({ type: z.literal('bankrupt'), player: PlayerIdSchema }),
   z.object({ type: z.literal('endTurn'), player: PlayerIdSchema }),
+  z.object({
+    type: z.literal('proposeTrade'),
+    player: PlayerIdSchema,
+    to: PlayerIdSchema,
+    offer: TradeBundleSchema,
+    request: TradeBundleSchema,
+  }),
+  z.object({
+    type: z.literal('acceptTrade'),
+    player: PlayerIdSchema,
+    tradeId: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('rejectTrade'),
+    player: PlayerIdSchema,
+    tradeId: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('cancelTrade'),
+    player: PlayerIdSchema,
+    tradeId: z.number().int(),
+  }),
 ]) satisfies z.ZodType<Command>
 
 const CashReasonSchema = z.enum([
@@ -168,6 +205,7 @@ const CashReasonSchema = z.enum([
   'build',
   'sell',
   'transfer',
+  'trade',
 ])
 
 export const GameEventSchema = z.discriminatedUnion('type', [
@@ -287,6 +325,34 @@ export const GameEventSchema = z.discriminatedUnion('type', [
     type: z.literal('gameEnded'),
     winner: PlayerIdSchema,
     reason: z.literal('lastStanding'),
+  }),
+  z.object({
+    type: z.literal('tradeProposed'),
+    tradeId: z.number().int(),
+    from: PlayerIdSchema,
+    to: PlayerIdSchema,
+    offer: TradeBundleSchema,
+    request: TradeBundleSchema,
+  }),
+  z.object({
+    type: z.literal('tradeAccepted'),
+    tradeId: z.number().int(),
+    from: PlayerIdSchema,
+    to: PlayerIdSchema,
+    offer: TradeBundleSchema,
+    request: TradeBundleSchema,
+  }),
+  z.object({
+    type: z.literal('tradeRejected'),
+    tradeId: z.number().int(),
+    from: PlayerIdSchema,
+    to: PlayerIdSchema,
+  }),
+  z.object({
+    type: z.literal('tradeCancelled'),
+    tradeId: z.number().int(),
+    from: PlayerIdSchema,
+    to: PlayerIdSchema,
   }),
 ]) satisfies z.ZodType<GameEvent>
 

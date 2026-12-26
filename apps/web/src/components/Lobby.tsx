@@ -2,7 +2,7 @@ import type { Settings } from '@antitrust/content'
 import { classicMode } from '@antitrust/content'
 import { useRef, useState } from 'react'
 import { tokenColor, tokenName } from '../game/board'
-import { ENVIRONMENTS, type EnvironmentId } from '../game/environments'
+import { ENVIRONMENTS, type EnvironmentId, getEnvironment } from '../game/environments'
 import { formatMoney } from '../game/money'
 import { buildInviteUrl, type P2pRoomSnapshot } from '../game/p2pRoom'
 import { playSound } from '../game/sound'
@@ -210,21 +210,43 @@ export function Lobby({
       <section className="paper-card rounded-2xl p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-base font-extrabold text-ink">{t(lang, 'env.title')}</h2>
-          <span className="inline-flex items-center gap-1 rounded-full border border-felt/30 bg-grass px-2.5 py-0.5 text-xs font-bold text-felt">
-            <UiIcon name="leaf" className="h-3.5 w-3.5" />
-            {t(lang, 'env.parkDay')}
-          </span>
+          {(() => {
+            const activeEnv = getEnvironment(environment)
+            const activeIcon =
+              activeEnv.id === 'cafe-evening'
+                ? 'lantern'
+                : activeEnv.id === 'rooftop-sunset'
+                  ? 'sunset'
+                  : 'leaf'
+            return (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border-2 border-ink px-2.5 py-0.5 text-xs font-bold"
+                style={{
+                  backgroundColor: activeEnv.themeColor,
+                  color: activeEnv.id === 'park-day' ? '#2B4A3E' : '#F6EFE2',
+                }}
+              >
+                <UiIcon name={activeIcon} className="h-3.5 w-3.5" />
+                {t(lang, activeEnv.labelKey as TKey)}
+              </span>
+            )
+          })()}
         </div>
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
           {ENVIRONMENTS.map((env) => {
             const selected = environment === env.id
             const icon =
               env.id === 'park-day' ? 'leaf' : env.id === 'cafe-evening' ? 'lantern' : 'sunset'
+            const swatchBg =
+              env.id === 'park-day'
+                ? 'linear-gradient(135deg, #dcefd8 0%, #8ac7bc 100%)'
+                : env.id === 'cafe-evening'
+                  ? 'linear-gradient(135deg, #4b2d1b 0%, #d97a3a 100%)'
+                  : 'linear-gradient(135deg, #462b4d 0%, #ea9359 100%)'
             return (
               <button
                 key={env.id}
                 type="button"
-                disabled={!env.available}
                 onClick={() => {
                   playSound('click', muted)
                   onEnvironmentChange(env.id)
@@ -232,14 +254,12 @@ export function Lobby({
                 className={`flex items-start gap-2.5 rounded-xl border-2 p-3 text-left transition ${
                   selected
                     ? 'border-ink bg-grass shadow-[0_3px_0_#1f2933]'
-                    : env.available
-                      ? 'border-line bg-white/80 hover:border-ink'
-                      : 'cursor-not-allowed border-line/80 bg-paper-warm/70 opacity-65'
+                    : 'border-line bg-white/85 hover:border-ink'
                 }`}
               >
                 <span
-                  className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-ink"
-                  style={{ backgroundColor: env.themeColor }}
+                  className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-2 border-ink"
+                  style={{ background: swatchBg }}
                 >
                   <UiIcon
                     name={icon}
@@ -251,11 +271,6 @@ export function Lobby({
                     <span className="font-display text-sm font-extrabold text-ink">
                       {t(lang, env.labelKey as TKey)}
                     </span>
-                    {!env.available && (
-                      <span className="rounded-full border border-line bg-white/90 px-1.5 py-[1px] text-[10px] font-bold text-ink-soft">
-                        {t(lang, 'env.comingSoon')}
-                      </span>
-                    )}
                   </div>
                   <p className="mt-0.5 text-xs leading-snug text-ink-soft">
                     {t(lang, env.subtitleKey as TKey)}

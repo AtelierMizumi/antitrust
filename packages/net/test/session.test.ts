@@ -387,4 +387,103 @@ describe('HostSession and PeerSession', () => {
     expect(peer.game).toBeNull()
     expect(returnedToLobby).toBe(1)
   })
+
+  it('syncs player-to-player trade between host and peer and rejects forged responses', () => {
+    const init = createGame({
+      modeId: classicMode.id,
+      board: classicBoard,
+      decks: classicDecks,
+      settings: classicMode.settings,
+      players: [
+        { id: 0, name: 'Host' },
+        { id: 1, name: 'Guest' },
+      ],
+      seed: 123,
+    })
+
+    const tileA = classicBoard.tiles.findIndex((t) => t.kind === 'property')
+    const st = JSON.parse(JSON.stringify(init.game.state)) as typeof init.game.state
+    st.pending = [{ id: 10, kind: 'manage', player: 0 }]
+    st.tiles[tileA] = { owner: 0, mortgaged: false, houses: 0 }
+    const startGame = { ...init.game, state: st }
+    const startHostCash = st.players[0]?.cash ?? 0
+    const startGuestCash = st.players[1]?.cash ?? 0
+
+    const seats: Seat[] = [
+      { peerId: 'peer_host_1', name: 'Host', isHost: true, isBot: false, playerId: 0 },
+      { peerId: 'peer_guest_2', name: 'Guest', isHost: false, isBot: false, playerId: 1 },
+    ]
+
+    const bus = createInMemoryBus()
+    const hostErrors: Array<{ peerId: string; code: string }> = []
+
+    const host = new HostSession({
+      game: startGame,
+      seats,
+      transport: {
+        send(peerId, message) {
+          bus.peerInbox.push({ peerId, msg: message })
+        },
+        broadcast(message) {
+          bus.peerInbox.push({ peerId: 'peer_guest_2', msg: message })
+        },
+      },
+      onError(peerId, code) {
+        hostErrors.push({ peerId, code })
+      },
+    })
+
+    const peer = new PeerSession({
+      send(message) {
+        bus.hostInbox.push({ peerId: 'peer_guest_2', msg: message })
+      },
+    })
+
+    const flush = () => {
+      while (bus.peerInbox.length > 0 || bus.hostInbox.length > 0) {
+        const toPeer = bus.peerInbox.shift()
+        if (toPeer) peer.handleMessage(toPeer.msg)
+        const toHost = bus.hostInbox.shift()
+        if (toHost) host.handleMessage(toHost.peerId, toHost.msg)
+      }
+    }
+
+    host.sendSnapshot('peer_guest_2')
+    flush()
+
+    // Host proposes tileA for $200 cash
+    host.submitLocalCommand({
+      type: 'proposeTrade',
+      player: 0,
+      to: 1,
+      offer: { cash: 0, tiles: [tileA], jailCards: 0 },
+      request: { cash: 200, tiles: [], jailCards: 0 },
+    })
+    flush()
+
+    const pend = host.game.state.pending[0]
+    expect(pend?.kind).toBe('trade')
+    if (pend?.kind !== 'trade') throw new Error('expected pending trade')
+    expect(peer.game ? hashState(peer.game.state) : '').toBe(hashState(host.game.state))
+
+    // Guest tries to forge Host's cancelTrade -> forbidden
+    host.handleMessage(
+      'peer_guest_2',
+      makeMessage('command', {
+        clientSeq: 1,
+        command: { type: 'cancelTrade', player: 0, tradeId: pend.id },
+      }),
+    )
+    expect(hostErrors.some((e) => e.code === 'forbidden')).toBe(true)
+
+    // Host tries to forge Guest's acceptTrade (via direct apply) is blocked by engine player check too;
+    // Guest accepts cleanly -> both replicas match hash and swap assets.
+    peer.sendCommand({ type: 'acceptTrade', player: 1, tradeId: pend.id })
+    flush()
+
+    expect(host.game.state.tiles[tileA]?.owner).toBe(1)
+    expect(host.game.state.players[0]?.cash).toBe(startHostCash + 200)
+    expect(host.game.state.players[1]?.cash).toBe(startGuestCash - 200)
+    expect(peer.game ? hashState(peer.game.state) : '').toBe(hashState(host.game.state))
+  })
 })

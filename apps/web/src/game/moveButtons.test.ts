@@ -60,6 +60,25 @@ describe('moveButtons', () => {
     expect(buttons[1]?.command).toBeNull()
   })
 
+  it('shows a Trade modal button during manage when at least 2 active players remain, and hides it otherwise', () => {
+    const game = buildFixtureGame(seats, classicMode.settings)
+    const manageGame = structuredClone(game)
+    manageGame.state.pending = [{ id: 10, kind: 'manage', player: 0 }]
+    const buttons = moveButtons(manageGame, [{ type: 'endTurn', player: 0 }], 0)
+    const tradeBtn = buttons.find((b) => b.labelKey === 'action.trade')
+    expect(tradeBtn).toMatchObject({
+      command: null,
+      modal: 'trade',
+      icon: 'trade',
+      disabled: false,
+    })
+
+    const rollGame = structuredClone(game)
+    rollGame.state.pending = [{ id: 11, kind: 'roll', player: 0 }]
+    const rollButtons = moveButtons(rollGame, [{ type: 'roll', player: 0 }], 0)
+    expect(rollButtons.some((b) => b.labelKey === 'action.trade')).toBe(false)
+  })
+
   it('maps jail options with affordability reasons', () => {
     const game = buildFixtureGame(seats, classicMode.settings)
     const jailed = structuredClone(game)

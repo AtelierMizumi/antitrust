@@ -16,6 +16,7 @@ import {
 import { type BotDifficulty, PROFILES } from './types'
 
 type AuctionPending = Extract<Pending, { kind: 'auction' }>
+type TradePending = Extract<Pending, { kind: 'trade' }>
 
 function propertyQualityMultiplier(tile: {
   kind: 'property'
@@ -484,4 +485,155 @@ export function chooseDebtAction(
   }
 
   return { type: 'bankrupt', player }
+}
+
+function completesGroupAfterGain(
+  game: Game,
+  player: PlayerId,
+  gainedTiles: readonly TileIndex[],
+  lostTiles: readonly TileIndex[],
+): Set<string> {
+  const gained = new Set(gainedTiles)
+  const lost = new Set(lostTiles)
+  const completed = new Set<string>()
+  for (const tileIndex of gainedTiles) {
+    const tile = game.board.tiles[tileIndex]
+    if (tile?.kind !== 'property') continue
+    const indices = groupTiles(game.board, tile.group)
+    if (indices.length < 2) continue
+    const alreadyOwnedAll = indices.every((i) => game.state.tiles[i]?.owner === player)
+    const willOwnAll = indices.every((i) => {
+      if (gained.has(i)) return true
+      if (lost.has(i)) return false
+      return game.state.tiles[i]?.owner === player
+    })
+    if (willOwnAll && !alreadyOwnedAll) {
+      completed.add(tile.group)
+    }
+  }
+  return completed
+}
+
+function breaksOwnGroupAfterLoss(
+  game: Game,
+  player: PlayerId,
+  lostTiles: readonly TileIndex[],
+): number {
+  const broken = new Set<string>()
+  for (const tileIndex of lostTiles) {
+    const tile = game.board.tiles[tileIndex]
+    if (tile?.kind !== 'property') continue
+    if (ownsWholeGroup(game.board, game.state, player, tile.group)) {
+      broken.add(tile.group)
+    }
+  }
+  return broken.size
+}
+
+function evaluateBundleTiles(
+  game: Game,
+  evaluator: PlayerId,
+  tiles: readonly TileIndex[],
+  difficulty: BotDifficulty,
+): number {
+  let total = 0
+  for (const idx of tiles) {
+    const tile = game.board.tiles[idx]
+    const st = game.state.tiles[idx]
+    if (!tile || !isBuyable(tile)) continue
+    let val = evaluateTileValue(game, evaluator, idx, difficulty)
+    if (st?.mortgaged) {
+      // Recipient takes on the unmortgage debt burden to activate the tile.
+      val = Math.max(Math.round(tile.price * 0.2), val - unmortgageCost(tile.price))
+    }
+    total += val
+  }
+  return total
+}
+
+/**
+ * Evaluates an incoming player-to-player trade offer for the bot recipient.
+ * Returns a strictly legal `acceptTrade` or `rejectTrade` command.
+ */
+export function chooseTradeResponse(
+  game: Game,
+  player: PlayerId,
+  trade: TradePending,
+  difficulty: BotDifficulty,
+): Command {
+  const bot = game.state.players[player]
+  if (!bot || trade.to !== player) {
+    return { type: 'rejectTrade', player, tradeId: trade.id }
+  }
+
+  const acceptMultiplier = difficulty === 'easy' ? 0.85 : difficulty === 'normal' ? 1.02 : 1.12
+  const jailCardVal = Math.max(25, Math.round(game.state.settings.jailFine * 0.85))
+  const reserve = computeSafetyReserve(game, player, difficulty)
+
+  const botCompletes = completesGroupAfterGain(game, player, trade.offer.tiles, trade.request.tiles)
+  const proposerCompletes = completesGroupAfterGain(
+    game,
+    trade.from,
+    trade.request.tiles,
+    trade.offer.tiles,
+  )
+  const brokenMonopolies = breaksOwnGroupAfterLoss(game, player, trade.request.tiles)
+
+  const netCashOut = trade.request.cash - trade.offer.cash
+  // Protect liquidity unless the trade completes a color monopoly for the bot.
+  if (difficulty !== 'easy' && netCashOut > 0 && botCompletes.size === 0) {
+    const minCashAfter =
+      difficulty === 'hard' ? Math.round(reserve * 0.85) : Math.round(reserve * 0.65)
+    if (bot.cash - netCashOut < minCashAfter) {
+      return { type: 'rejectTrade', player, tradeId: trade.id }
+    }
+  }
+
+  let receivedValue =
+    trade.offer.cash +
+    trade.offer.jailCards * jailCardVal +
+    evaluateBundleTiles(game, player, trade.offer.tiles, difficulty)
+
+  let givenValue =
+    trade.request.cash +
+    trade.request.jailCards * jailCardVal +
+    evaluateBundleTiles(game, player, trade.request.tiles, difficulty)
+
+  // Bonus for completing our own color group(s).
+  if (botCompletes.size > 0) {
+    receivedValue +=
+      botCompletes.size *
+      Math.round(
+        game.state.settings.goSalary *
+          (difficulty === 'hard' ? 1.45 : difficulty === 'normal' ? 1.25 : 0.7),
+      )
+  }
+
+  // Penalty for breaking our own completed monopoly.
+  if (brokenMonopolies > 0) {
+    givenValue +=
+      brokenMonopolies *
+      Math.round(
+        game.state.settings.goSalary *
+          (difficulty === 'hard' ? 1.8 : difficulty === 'normal' ? 1.4 : 0.6),
+      )
+  }
+
+  // Surcharge for handing the proposer a full monopoly when we don't also get one.
+  if (proposerCompletes.size > 0 && botCompletes.size === 0) {
+    const monopolySurcharge =
+      difficulty === 'hard'
+        ? Math.round(game.state.settings.goSalary * 1.9)
+        : difficulty === 'normal'
+          ? Math.round(game.state.settings.goSalary * 1.15)
+          : Math.round(game.state.settings.goSalary * 0.1)
+    givenValue += proposerCompletes.size * monopolySurcharge
+  }
+
+  const accept = receivedValue >= givenValue * acceptMultiplier
+  return {
+    type: accept ? 'acceptTrade' : 'rejectTrade',
+    player,
+    tradeId: trade.id,
+  }
 }

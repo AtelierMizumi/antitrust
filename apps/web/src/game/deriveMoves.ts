@@ -40,6 +40,15 @@ export function deriveMoves(game: Game, player: PlayerId): Command[] {
       return [{ type: 'endTurn', player }]
     case 'auction':
       return []
+    case 'trade':
+      return pending.to === player
+        ? [
+            { type: 'acceptTrade', player, tradeId: pending.id },
+            { type: 'rejectTrade', player, tradeId: pending.id },
+          ]
+        : pending.from === player
+          ? [{ type: 'cancelTrade', player, tradeId: pending.id }]
+          : []
   }
 }
 
@@ -52,6 +61,14 @@ export function pendingFor(game: Game, player: PlayerId): Pending | null {
 export function openAuction(game: Game): Extract<Pending, { kind: 'auction' }> | null {
   for (const p of game.state.pending) {
     if (p.kind === 'auction') return p
+  }
+  return null
+}
+
+/** The open player-to-player trade proposal, if any. */
+export function openTrade(game: Game): Extract<Pending, { kind: 'trade' }> | null {
+  for (const p of game.state.pending) {
+    if (p.kind === 'trade') return p
   }
   return null
 }

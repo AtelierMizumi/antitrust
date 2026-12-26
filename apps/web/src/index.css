@@ -368,12 +368,144 @@
   transform-origin: center;
 }
 
+@keyframes lantern-sway {
+  0%,
+  100% {
+    transform: rotate(-1.5deg);
+  }
+  50% {
+    transform: rotate(1.5deg);
+  }
+}
+.lantern-sway {
+  animation: lantern-sway 5.8s ease-in-out infinite;
+  transform-origin: top center;
+}
+.lantern-sway-alt {
+  animation: lantern-sway 6.8s ease-in-out infinite reverse;
+  transform-origin: top center;
+}
+
+@keyframes steam-rise {
+  0% {
+    transform: translateY(4px) scaleX(1);
+    opacity: 0.16;
+  }
+  50% {
+    transform: translateY(-6px) scaleX(1.08);
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateY(-16px) scaleX(0.95);
+    opacity: 0.08;
+  }
+}
+.steam-rise {
+  animation: steam-rise 4.4s ease-in-out infinite;
+}
+.steam-rise-delay {
+  animation: steam-rise 5.2s ease-in-out 1.6s infinite;
+}
+
+@keyframes bulb-twinkle {
+  0%,
+  100% {
+    opacity: 0.84;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.bulb-twinkle {
+  animation: bulb-twinkle 3.2s ease-in-out infinite;
+}
+.bulb-twinkle-delay {
+  animation: bulb-twinkle 4.1s ease-in-out 1.2s infinite;
+}
+
+@keyframes cloud-drift {
+  0%,
+  100% {
+    transform: translate3d(-12px, 0, 0);
+  }
+  50% {
+    transform: translate3d(18px, -2px, 0);
+  }
+}
+.cloud-drift {
+  animation: cloud-drift 18s ease-in-out infinite;
+}
+
+/* Environment overrides for the 2D fallback tabletop */
+[data-env="cafe-evening"] .oak-frame {
+  background-color: #6a4228;
+  background-image:
+    repeating-linear-gradient(
+      92deg,
+      rgb(255 214 161 / 0.07) 0px,
+      rgb(255 214 161 / 0.07) 2px,
+      transparent 2px,
+      transparent 11px
+    ),
+    linear-gradient(145deg, #7d5133 0%, #6a4228 48%, #4d2f1b 100%);
+  box-shadow:
+    inset 0 2px 0 rgb(255 224 185 / 0.25),
+    inset 0 -3px 6px rgb(20 10 5 / 0.48),
+    0 9px 0 #3c2214,
+    0 20px 44px rgb(10 5 2 / 0.42);
+}
+
+[data-env="cafe-evening"] .felt-mat {
+  background-color: #243b32;
+  background-image: radial-gradient(
+    circle at 42% 32%,
+    rgb(54 82 70 / 0.72) 0%,
+    rgb(36 59 50 / 0.96) 55%,
+    #172822 100%
+  );
+}
+
+[data-env="rooftop-sunset"] .oak-frame {
+  background-color: #a96c4a;
+  background-image:
+    repeating-linear-gradient(
+      92deg,
+      rgb(255 220 185 / 0.09) 0px,
+      rgb(255 220 185 / 0.09) 2px,
+      transparent 2px,
+      transparent 11px
+    ),
+    linear-gradient(145deg, #bf7e58 0%, #a96c4a 48%, #855033 100%);
+  box-shadow:
+    inset 0 2px 0 rgb(255 232 204 / 0.38),
+    inset 0 -3px 6px rgb(48 22 14 / 0.36),
+    0 9px 0 #6d3e25,
+    0 20px 44px rgb(24 12 28 / 0.36);
+}
+
+[data-env="rooftop-sunset"] .felt-mat {
+  background-color: #263c47;
+  background-image: radial-gradient(
+    circle at 42% 32%,
+    rgb(54 83 99 / 0.75) 0%,
+    rgb(38 60 71 / 0.96) 55%,
+    #192933 100%
+  );
+}
+
 @media (prefers-reduced-motion: reduce) {
   .canopy-sway,
   .canopy-sway-alt,
   .leaf-shadow-drift,
   .lake-ripple,
   .lake-ripple-delay,
+  .lantern-sway,
+  .lantern-sway-alt,
+  .steam-rise,
+  .steam-rise-delay,
+  .bulb-twinkle,
+  .bulb-twinkle-delay,
+  .cloud-drift,
   .turn-pulse {
     animation: none;
   }

@@ -4,7 +4,7 @@ import { formatMoney } from '../game/money'
 import type { ReactionKind, SeatReaction } from '../game/reactions'
 import type { Lang, TKey } from '../i18n'
 import { pickText, t } from '../i18n'
-import { PawnSvg, ReactionBubbleSvg } from './SvgIcons'
+import { PawnSvg, ReactionBubbleSvg, UiIcon } from './SvgIcons'
 
 interface TableSeatsProps {
   game: Game
@@ -14,6 +14,8 @@ interface TableSeatsProps {
   hostPlayerId?: PlayerId | null
   reactions: SeatReaction[]
   layout: 'rail' | 'strip'
+  canTradeWith?: (playerId: PlayerId) => boolean
+  onQuickTrade?: (playerId: PlayerId) => void
 }
 
 const REACTION_KEYS: Record<ReactionKind, TKey> = {
@@ -86,6 +88,8 @@ export function TableSeats({
   hostPlayerId = null,
   reactions,
   layout,
+  canTradeWith,
+  onQuickTrade,
 }: TableSeatsProps) {
   if (players.length === 0) return null
 
@@ -195,6 +199,18 @@ export function TableSeats({
                 <span className="tnum rounded-full border border-debt/40 bg-debt/15 px-2 py-0.5 text-debt">
                   {t(lang, 'panel.debt', { amount: formatMoney(pend.amount, lang) })}
                 </span>
+              )}
+              {canTradeWith?.(p.id) && onQuickTrade && (
+                <button
+                  type="button"
+                  aria-label={t(lang, 'trade.quickWith', { name: p.name })}
+                  title={t(lang, 'trade.quickWith', { name: p.name })}
+                  onClick={() => onQuickTrade(p.id)}
+                  className="ml-auto inline-flex items-center gap-1 rounded-full border border-ink bg-gold-bright/85 px-2 py-0.5 text-[10px] font-extrabold text-ink transition hover:bg-gold-bright active:scale-95"
+                >
+                  <UiIcon name="trade" className="h-3 w-3" />
+                  <span>{t(lang, 'action.trade')}</span>
+                </button>
               )}
             </div>
           </div>

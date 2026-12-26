@@ -5,7 +5,17 @@ import { formatMoney } from './money'
 
 /** Icons for the event-log feed, all mapped to inline SVG components. */
 export type LogIcon =
-  'dice' | 'cash' | 'pay' | 'gavel' | 'card' | 'jail' | 'bankrupt' | 'win' | 'build' | 'info'
+  | 'dice'
+  | 'cash'
+  | 'pay'
+  | 'gavel'
+  | 'card'
+  | 'jail'
+  | 'bankrupt'
+  | 'win'
+  | 'build'
+  | 'info'
+  | 'trade'
 
 export interface LogEntry {
   id: string
@@ -184,6 +194,26 @@ export function renderEvent(game: Game, event: GameEvent, lang: Lang): Omit<LogE
       return { icon: 'info', text: t(lang, 'log.turnEnded', { name: name(event.player) }) }
     case 'gameEnded':
       return { icon: 'win', text: t(lang, 'log.gameEnded', { name: name(event.winner) }) }
+    case 'tradeProposed':
+      return {
+        icon: 'trade',
+        text: t(lang, 'log.tradeProposed', { from: name(event.from), to: name(event.to) }),
+      }
+    case 'tradeAccepted':
+      return {
+        icon: 'trade',
+        text: t(lang, 'log.tradeAccepted', { from: name(event.from), to: name(event.to) }),
+      }
+    case 'tradeRejected':
+      return {
+        icon: 'trade',
+        text: t(lang, 'log.tradeRejected', { from: name(event.from), to: name(event.to) }),
+      }
+    case 'tradeCancelled':
+      return {
+        icon: 'trade',
+        text: t(lang, 'log.tradeCancelled', { from: name(event.from), to: name(event.to) }),
+      }
   }
 }
 

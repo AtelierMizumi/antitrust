@@ -1,6 +1,6 @@
 import type { Game, PlayerId, TileIndex } from '@antitrust/engine'
 import * as THREE from 'three'
-import type { EnvironmentId } from '../game/environments'
+import { type EnvironmentId, getEnvironmentTheme } from '../game/environments'
 import { formatMoney } from '../game/money'
 import { playSound } from '../game/sound'
 import { computeHopPath } from '../game/tokenPath'
@@ -33,7 +33,7 @@ import {
   dieTargetRotation,
   sampleDiceThrow,
 } from './dicePhysics'
-import { buildParkEnvironment, type ParkEnvironmentHandle } from './parkEnvironment3d'
+import { buildEnvironment3d, type Environment3dHandle } from './environment3d'
 import { createHotelMesh, createHouseMesh, createPawnMesh } from './pawnMeshes'
 import {
   createCardDeckTexture,
@@ -102,7 +102,11 @@ export class TabletopEngine {
   private layout: BoardLayout
   private cameraState: CameraState
   private lastSnapshot: TabletopCameraSnapshot
-  private envHandle: ParkEnvironmentHandle | null = null
+  private envHandle: Environment3dHandle | null = null
+  private lightsGroup = new THREE.Group()
+  private railMat: THREE.MeshStandardMaterial | null = null
+  private trayWoodMat: THREE.MeshStandardMaterial | null = null
+  private turnRingMesh: THREE.Mesh | null = null
   private resizeObserver: ResizeObserver | null = null
   private rafId: number | null = null
   private clockStart = performance.now()
@@ -164,9 +168,11 @@ export class TabletopEngine {
     this.muted = options.muted
     this.callbacks = options.callbacks
 
+    const theme = getEnvironmentTheme(this.environment)
     this.scene = new THREE.Scene()
-    this.scene.background = new THREE.Color('#DCEFD8')
-    this.scene.fog = new THREE.Fog('#DCEFD8', 32, 68)
+    this.scene.background = new THREE.Color(theme.skyHex)
+    this.scene.fog = new THREE.Fog(theme.fogHex, theme.fogNear, theme.fogFar)
+    this.scene.add(this.lightsGroup)
 
     this.layout = buildBoardLayout(this.game.board.tiles.length)
     const width = Math.max(1, options.container.clientWidth)
@@ -201,7 +207,7 @@ export class TabletopEngine {
     options.container.appendChild(renderer.domElement)
 
     this.maxAnisotropy = renderer.capabilities.getMaxAnisotropy()
-    this.buildLights()
+    this.rebuildLights(this.environment)
     this.buildSceneContent()
     this.syncGame(this.game, this.lang, this.muted)
     this.applyCameraTransform()
@@ -229,13 +235,25 @@ export class TabletopEngine {
     )
   }
 
-  private buildLights() {
-    const hemi = new THREE.HemisphereLight('#FFFDF7', '#9CC49A', 1.2)
-    this.scene.add(hemi)
+  private rebuildLights(env: EnvironmentId) {
+    while (this.lightsGroup.children.length > 0) {
+      const child = this.lightsGroup.children.pop()
+      if (child && 'dispose' in child && typeof child.dispose === 'function') {
+        ;(child as { dispose: () => void }).dispose()
+      }
+    }
 
-    const sun = new THREE.DirectionalLight('#FFF5E0', 1.3)
+    const theme = getEnvironmentTheme(env)
+    const hemi = new THREE.HemisphereLight(
+      theme.lightHemiSky,
+      theme.lightHemiGround,
+      theme.lightHemiIntensity,
+    )
+    this.lightsGroup.add(hemi)
+
+    const sun = new THREE.DirectionalLight(theme.lightKey, theme.lightKeyIntensity)
     const span = Math.max(this.layout.boardHalfWidth, this.layout.boardHalfDepth) + 6
-    sun.position.set(14, 24, 12)
+    sun.position.set(theme.lightKeyPos[0], theme.lightKeyPos[1], theme.lightKeyPos[2])
     sun.castShadow = true
     sun.shadow.mapSize.set(2048, 2048)
     sun.shadow.camera.near = 4
@@ -245,16 +263,31 @@ export class TabletopEngine {
     sun.shadow.camera.top = span
     sun.shadow.camera.bottom = -span
     sun.shadow.bias = -0.0005
-    this.scene.add(sun)
+    this.lightsGroup.add(sun)
 
-    const fill = new THREE.DirectionalLight('#CBE8E2', 0.4)
+    const fill = new THREE.DirectionalLight(theme.lightFill, theme.lightFillIntensity)
     fill.position.set(-16, 12, -10)
-    this.scene.add(fill)
+    this.lightsGroup.add(fill)
+
+    if (env === 'cafe-evening') {
+      const warmA = new THREE.PointLight('#FFB35A', 1.8, 24, 1.4)
+      warmA.position.set(-this.layout.tableHalfWidth - 1.2, 3.2, -this.layout.tableHalfDepth - 1.0)
+      const warmB = new THREE.PointLight('#FFA54C', 1.8, 24, 1.4)
+      warmB.position.set(this.layout.tableHalfWidth + 1.2, 3.2, this.layout.tableHalfDepth + 1.0)
+      this.lightsGroup.add(warmA, warmB)
+    } else if (env === 'rooftop-sunset') {
+      const duskGlow = new THREE.PointLight('#FFC97A', 1.5, 28, 1.4)
+      duskGlow.position.set(0, 3.8, -this.layout.tableHalfDepth - 2.0)
+      const sideGlow = new THREE.PointLight('#FF9D6B', 1.2, 22, 1.5)
+      sideGlow.position.set(this.layout.tableHalfWidth + 1.4, 3.1, this.layout.tableHalfDepth)
+      this.lightsGroup.add(duskGlow, sideGlow)
+    }
   }
 
   private buildSceneContent() {
-    this.woodTex = createWoodTexture('#C89B6E', '#7D512C', this.maxAnisotropy)
-    this.envHandle = buildParkEnvironment(this.layout, this.environment, this.woodTex)
+    const theme = getEnvironmentTheme(this.environment)
+    this.woodTex = createWoodTexture(theme.woodBase, theme.woodGrain, this.maxAnisotropy)
+    this.envHandle = buildEnvironment3d(this.layout, this.environment, this.woodTex)
     this.scene.add(this.envHandle.group)
 
     // Classic Felt center surface
@@ -274,11 +307,12 @@ export class TabletopEngine {
     this.scene.add(this.feltMesh)
 
     // Raised carved oak perimeter rail around the board
-    const railMat = new THREE.MeshStandardMaterial({
+    this.railMat = new THREE.MeshStandardMaterial({
       map: this.woodTex,
       roughness: 0.55,
       metalness: 0.05,
     })
+    const railMat = this.railMat
     const railW = 0.42
     const railH = 0.34
     const bw = this.layout.boardHalfWidth
@@ -339,6 +373,22 @@ export class TabletopEngine {
     // Carved wooden center dice tray + 2 physical dice
     this.buildDiceTray()
 
+    // Active-turn pulsing halo ring beneath the current turn player's pawn
+    this.turnRingMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.32, 0.46, 28),
+      new THREE.MeshBasicMaterial({
+        color: '#FF7A3D',
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    )
+    this.turnRingMesh.rotation.x = -Math.PI / 2
+    this.turnRingMesh.position.y = TILE_H + 0.022
+    this.turnRingMesh.visible = false
+    this.scene.add(this.turnRingMesh)
+
     // Houses container
     this.scene.add(this.housesGroup)
   }
@@ -392,11 +442,12 @@ export class TabletopEngine {
     this.diceTrayGroup = new THREE.Group()
     this.diceTrayGroup.position.set(0, 0.02, 0.15)
 
-    const trayWoodMat = new THREE.MeshStandardMaterial({
+    this.trayWoodMat = new THREE.MeshStandardMaterial({
       map: this.woodTex,
       roughness: 0.48,
       metalness: 0.05,
     })
+    const trayWoodMat = this.trayWoodMat
     const cushionMat = new THREE.MeshStandardMaterial({
       color: '#1C332A',
       roughness: 0.96,
@@ -457,6 +508,41 @@ export class TabletopEngine {
     this.diceTrayGroup.add(d0, d1)
     this.dieMeshes = [d0, d1]
     this.scene.add(this.diceTrayGroup)
+  }
+
+  public setEnvironment(env: EnvironmentId) {
+    if (!this.renderer || this.environment === env) return
+    this.environment = env
+    const theme = getEnvironmentTheme(env)
+
+    if (this.envHandle) {
+      this.scene.remove(this.envHandle.group)
+      this.envHandle.dispose()
+      this.envHandle = null
+    }
+
+    const oldWood = this.woodTex
+    const nextWood = createWoodTexture(theme.woodBase, theme.woodGrain, this.maxAnisotropy)
+    this.woodTex = nextWood
+    if (this.railMat) {
+      this.railMat.map = nextWood
+      this.railMat.needsUpdate = true
+    }
+    if (this.trayWoodMat) {
+      this.trayWoodMat.map = nextWood
+      this.trayWoodMat.needsUpdate = true
+    }
+    oldWood?.dispose()
+
+    this.scene.background = new THREE.Color(theme.skyHex)
+    this.scene.fog = new THREE.Fog(theme.fogHex, theme.fogNear, theme.fogFar)
+    this.rebuildLights(env)
+
+    this.envHandle = buildEnvironment3d(this.layout, env, nextWood)
+    this.scene.add(this.envHandle.group)
+
+    this.feltCacheKey = ''
+    this.syncFeltCenter()
   }
 
   public syncGame(game: Game, lang: Lang, muted: boolean) {
@@ -576,11 +662,12 @@ export class TabletopEngine {
     const potLabel = this.game.state.settings.freeParkingJackpot
       ? t(this.lang, 'board.pot', { amount: formatMoney(this.game.state.pot, this.lang) })
       : null
-    const key = `${boardName}|${potLabel ?? ''}`
+    const theme = getEnvironmentTheme(this.environment)
+    const key = `${this.environment}|${boardName}|${potLabel ?? ''}`
     if (key === this.feltCacheKey) return
     this.feltCacheKey = key
 
-    const tex = createFeltCenterTexture(boardName, potLabel, this.maxAnisotropy)
+    const tex = createFeltCenterTexture(boardName, potLabel, this.maxAnisotropy, theme.feltColors)
     const mat = this.feltMesh.material as THREE.MeshStandardMaterial
     if (this.feltTex) this.feltTex.dispose()
     this.feltTex = tex
@@ -1035,6 +1122,25 @@ export class TabletopEngine {
       }
     }
 
+    // Pulse active-turn halo ring beneath the current turn player's pawn
+    if (this.turnRingMesh) {
+      const turnPlayer = this.game.state.players[this.game.state.turn.player]
+      const pawn =
+        turnPlayer && turnPlayer.status === 'active' && this.game.state.winner === null
+          ? this.pawns.get(turnPlayer.id)
+          : undefined
+      if (pawn?.visible) {
+        this.turnRingMesh.visible = true
+        this.turnRingMesh.position.set(pawn.position.x, TILE_H + 0.022, pawn.position.z)
+        const s = reduced ? 1 : 0.96 + Math.sin(elapsedSec * 4.2) * 0.12
+        this.turnRingMesh.scale.setScalar(s)
+        const mat = this.turnRingMesh.material as THREE.MeshBasicMaterial
+        mat.opacity = reduced ? 0.72 : 0.55 + Math.sin(elapsedSec * 4.2) * 0.28
+      } else {
+        this.turnRingMesh.visible = false
+      }
+    }
+
     this.envHandle?.update(elapsedSec, reduced)
     this.cameraState = stepCamera(this.cameraState, dt, reduced)
     this.applyCameraTransform()
@@ -1050,6 +1156,18 @@ export class TabletopEngine {
     this.envHandle?.dispose()
     this.woodTex?.dispose()
     this.feltTex?.dispose()
+    this.railMat?.dispose()
+    this.trayWoodMat?.dispose()
+    if (this.turnRingMesh) {
+      this.turnRingMesh.geometry.dispose()
+      if (this.turnRingMesh.material instanceof THREE.Material) this.turnRingMesh.material.dispose()
+    }
+    while (this.lightsGroup.children.length > 0) {
+      const child = this.lightsGroup.children.pop()
+      if (child && 'dispose' in child && typeof child.dispose === 'function') {
+        ;(child as { dispose: () => void }).dispose()
+      }
+    }
 
     for (const mesh of this.tileMeshes) {
       mesh.geometry.dispose()

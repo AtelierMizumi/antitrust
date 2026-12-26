@@ -37,6 +37,12 @@ export interface TileState {
   houses: number
 }
 
+export interface TradeBundle {
+  cash: number
+  tiles: TileIndex[]
+  jailCards: number
+}
+
 /**
  * Everything some player still has to decide. At most one decision blocks the
  * turn, except auctions, which collect an answer from several players at once.
@@ -55,6 +61,15 @@ export type Pending =
     }
   | { id: number; kind: 'manage'; player: PlayerId }
   | { id: number; kind: 'debt'; player: PlayerId; creditor: Creditor; amount: number }
+  | {
+      id: number
+      kind: 'trade'
+      player: PlayerId
+      from: PlayerId
+      to: PlayerId
+      offer: TradeBundle
+      request: TradeBundle
+    }
 
 export interface GameState {
   v: 1
@@ -97,6 +112,16 @@ export type Command =
   | { type: 'payDebt'; player: PlayerId }
   | { type: 'bankrupt'; player: PlayerId }
   | { type: 'endTurn'; player: PlayerId }
+  | {
+      type: 'proposeTrade'
+      player: PlayerId
+      to: PlayerId
+      offer: TradeBundle
+      request: TradeBundle
+    }
+  | { type: 'acceptTrade'; player: PlayerId; tradeId: number }
+  | { type: 'rejectTrade'; player: PlayerId; tradeId: number }
+  | { type: 'cancelTrade'; player: PlayerId; tradeId: number }
 
 export type CashReason =
   | 'salary'
@@ -112,6 +137,7 @@ export type CashReason =
   | 'build'
   | 'sell'
   | 'transfer'
+  | 'trade'
 
 export type GameEvent =
   | { type: 'gameStarted' }
@@ -141,6 +167,24 @@ export type GameEvent =
   | { type: 'bankrupt'; player: PlayerId; creditor: Creditor }
   | { type: 'turnEnded'; player: PlayerId }
   | { type: 'gameEnded'; winner: PlayerId; reason: 'lastStanding' }
+  | {
+      type: 'tradeProposed'
+      tradeId: number
+      from: PlayerId
+      to: PlayerId
+      offer: TradeBundle
+      request: TradeBundle
+    }
+  | {
+      type: 'tradeAccepted'
+      tradeId: number
+      from: PlayerId
+      to: PlayerId
+      offer: TradeBundle
+      request: TradeBundle
+    }
+  | { type: 'tradeRejected'; tradeId: number; from: PlayerId; to: PlayerId }
+  | { type: 'tradeCancelled'; tradeId: number; from: PlayerId; to: PlayerId }
 
 export interface GameConfig {
   modeId?: string

@@ -65,4 +65,34 @@ describe('pickHeadlineIndex', () => {
     expect(pickHeadlineIndex([{ type: 'auctionEnded', tile: 21, winner: 0 }])).toBe(-1)
     expect(pickHeadlineIndex([{ type: 'auctionEnded', tile: 21, winner: null }])).toBe(0)
   })
+
+  it('emits celebrate for both sides on tradeAccepted and ranks trade events above routine moves', () => {
+    const accepted: GameEvent[] = [
+      {
+        type: 'tradeAccepted',
+        tradeId: 7,
+        from: 0,
+        to: 2,
+        offer: { cash: 100, tiles: [], jailCards: 0 },
+        request: { cash: 0, tiles: [1], jailCards: 0 },
+      },
+    ]
+    expect(extractReactions(accepted, 30)).toEqual([
+      { id: 'r-30', player: 0, kind: 'celebrate' },
+      { id: 'r-31', player: 2, kind: 'celebrate' },
+    ])
+
+    const mixed: GameEvent[] = [
+      { type: 'diceRolled', player: 0, dice: [2, 3], doubles: false },
+      {
+        type: 'tradeProposed',
+        tradeId: 8,
+        from: 0,
+        to: 1,
+        offer: { cash: 50, tiles: [], jailCards: 0 },
+        request: { cash: 0, tiles: [], jailCards: 1 },
+      },
+    ]
+    expect(pickHeadlineIndex(mixed)).toBe(1)
+  })
 })

@@ -18,6 +18,7 @@ import type {
   PlayerState,
   TileIndex,
   TileState,
+  TradeBundle,
 } from './types'
 
 export interface Game {
@@ -911,6 +912,85 @@ function finalizeAuction(
   finishTurnStep(state, events, turnPlayer, grantExtra)
 }
 
+function findTrade(state: GameState): Extract<Pending, { kind: 'trade' }> | null {
+  for (const p of state.pending) {
+    if (p.kind === 'trade') return p
+  }
+  return null
+}
+
+function canTradeTile(
+  board: Board,
+  state: GameState,
+  player: PlayerId,
+  tileIndex: TileIndex,
+): boolean {
+  const tile = board.tiles[tileIndex]
+  const st = state.tiles[tileIndex]
+  if (!tile || !st || !isBuyable(tile)) return false
+  if (st.owner !== player) return false
+  if (tile.kind === 'property' && housesInGroup(board, state, tile.group).some((h) => h > 0)) {
+    return false
+  }
+  return true
+}
+
+export function tradableTiles(game: Game, player: PlayerId): TileIndex[] {
+  const out: TileIndex[] = []
+  for (let i = 0; i < game.board.tiles.length; i++) {
+    if (canTradeTile(game.board, game.state, player, i)) out.push(i)
+  }
+  return out
+}
+
+function isTradeBundleEmpty(bundle: TradeBundle): boolean {
+  return bundle.cash === 0 && bundle.jailCards === 0 && bundle.tiles.length === 0
+}
+
+function validateTradeBundle(
+  board: Board,
+  state: GameState,
+  ownerId: PlayerId,
+  bundle: TradeBundle,
+  command: Command,
+): void {
+  const owner = state.players[ownerId]
+  if (owner?.status !== 'active') {
+    throw new IllegalMoveError('trade participant is not active', command)
+  }
+  if (!Number.isInteger(bundle.cash) || bundle.cash < 0 || bundle.cash > owner.cash) {
+    throw new IllegalMoveError('invalid trade cash amount', command)
+  }
+  if (
+    !Number.isInteger(bundle.jailCards) ||
+    bundle.jailCards < 0 ||
+    bundle.jailCards > owner.jailCards
+  ) {
+    throw new IllegalMoveError('invalid trade jail cards count', command)
+  }
+  const seen = new Set<TileIndex>()
+  for (const tileIndex of bundle.tiles) {
+    if (!Number.isInteger(tileIndex) || tileIndex < 0 || tileIndex >= board.tiles.length) {
+      throw new IllegalMoveError('invalid trade tile index', command)
+    }
+    if (seen.has(tileIndex)) {
+      throw new IllegalMoveError('duplicate tile in trade bundle', command)
+    }
+    seen.add(tileIndex)
+    if (!canTradeTile(board, state, ownerId, tileIndex)) {
+      throw new IllegalMoveError('tile cannot be traded', command)
+    }
+  }
+}
+
+function cloneTradeBundle(bundle: TradeBundle): TradeBundle {
+  return {
+    cash: bundle.cash,
+    tiles: [...bundle.tiles],
+    jailCards: bundle.jailCards,
+  }
+}
+
 function findAuction(state: GameState): Extract<Pending, { kind: 'auction' }> | null {
   for (const p of state.pending) {
     if (p.kind === 'auction') return p
@@ -1381,6 +1461,128 @@ export function apply(game: Game, command: Command): Step {
       advanceTurn(state, events)
       break
     }
+
+    case 'proposeTrade': {
+      const pend = findPlayerPending(state, command.player)
+      if (pend?.kind !== 'manage') {
+        throw new IllegalMoveError('can only propose a trade during manage step', command)
+      }
+      if (command.to === command.player) {
+        throw new IllegalMoveError('cannot trade with yourself', command)
+      }
+      const target = state.players[command.to]
+      if (target?.status !== 'active') {
+        throw new IllegalMoveError('trade target is not active', command)
+      }
+      if (isTradeBundleEmpty(command.offer) && isTradeBundleEmpty(command.request)) {
+        throw new IllegalMoveError('trade cannot be empty on both sides', command)
+      }
+      validateTradeBundle(board, state, command.player, command.offer, command)
+      validateTradeBundle(board, state, command.to, command.request, command)
+
+      const offer = cloneTradeBundle(command.offer)
+      const request = cloneTradeBundle(command.request)
+      const tradeId = nextPendingId(state)
+      state.pending = [
+        {
+          id: tradeId,
+          kind: 'trade',
+          player: command.to,
+          from: command.player,
+          to: command.to,
+          offer,
+          request,
+        },
+      ]
+      events.push({
+        type: 'tradeProposed',
+        tradeId,
+        from: command.player,
+        to: command.to,
+        offer: cloneTradeBundle(offer),
+        request: cloneTradeBundle(request),
+      })
+      break
+    }
+
+    case 'acceptTrade': {
+      const trade = findTrade(state)
+      if (!trade || trade.id !== command.tradeId) {
+        throw new IllegalMoveError('no matching pending trade', command)
+      }
+      if (command.player !== trade.to) {
+        throw new IllegalMoveError('only the recipient may accept a trade', command)
+      }
+      validateTradeBundle(board, state, trade.from, trade.offer, command)
+      validateTradeBundle(board, state, trade.to, trade.request, command)
+
+      const fromPlayer = state.players[trade.from] as PlayerState
+      const toPlayer = state.players[trade.to] as PlayerState
+      const net = trade.request.cash - trade.offer.cash
+      if (net !== 0) {
+        fromPlayer.cash += net
+        toPlayer.cash -= net
+        events.push({ type: 'cash', player: trade.from, amount: net, reason: 'trade' })
+        events.push({ type: 'cash', player: trade.to, amount: -net, reason: 'trade' })
+      }
+      for (const tileIndex of trade.offer.tiles) {
+        const st = state.tiles[tileIndex]
+        if (st) st.owner = trade.to
+      }
+      for (const tileIndex of trade.request.tiles) {
+        const st = state.tiles[tileIndex]
+        if (st) st.owner = trade.from
+      }
+      fromPlayer.jailCards += trade.request.jailCards - trade.offer.jailCards
+      toPlayer.jailCards += trade.offer.jailCards - trade.request.jailCards
+
+      events.push({
+        type: 'tradeAccepted',
+        tradeId: trade.id,
+        from: trade.from,
+        to: trade.to,
+        offer: cloneTradeBundle(trade.offer),
+        request: cloneTradeBundle(trade.request),
+      })
+      state.pending = [{ id: nextPendingId(state), kind: 'manage', player: trade.from }]
+      break
+    }
+
+    case 'rejectTrade': {
+      const trade = findTrade(state)
+      if (!trade || trade.id !== command.tradeId) {
+        throw new IllegalMoveError('no matching pending trade', command)
+      }
+      if (command.player !== trade.to) {
+        throw new IllegalMoveError('only the recipient may reject a trade', command)
+      }
+      events.push({
+        type: 'tradeRejected',
+        tradeId: trade.id,
+        from: trade.from,
+        to: trade.to,
+      })
+      state.pending = [{ id: nextPendingId(state), kind: 'manage', player: trade.from }]
+      break
+    }
+
+    case 'cancelTrade': {
+      const trade = findTrade(state)
+      if (!trade || trade.id !== command.tradeId) {
+        throw new IllegalMoveError('no matching pending trade', command)
+      }
+      if (command.player !== trade.from) {
+        throw new IllegalMoveError('only the proposer may cancel a trade', command)
+      }
+      events.push({
+        type: 'tradeCancelled',
+        tradeId: trade.id,
+        from: trade.from,
+        to: trade.to,
+      })
+      state.pending = [{ id: nextPendingId(state), kind: 'manage', player: trade.from }]
+      break
+    }
   }
 
   state.seq += 1
@@ -1403,6 +1605,20 @@ export function legalMoves(game: Game, player: PlayerId): Command[] {
       moves.unshift({ type: 'bid', player, amount: auction.minBid })
     }
     return moves
+  }
+
+  const trade = findTrade(state)
+  if (trade) {
+    if (player === trade.to) {
+      return [
+        { type: 'acceptTrade', player, tradeId: trade.id },
+        { type: 'rejectTrade', player, tradeId: trade.id },
+      ]
+    }
+    if (player === trade.from) {
+      return [{ type: 'cancelTrade', player, tradeId: trade.id }]
+    }
+    return []
   }
 
   const pend = findPlayerPending(state, player)
@@ -1462,6 +1678,7 @@ export function legalMoves(game: Game, player: PlayerId): Command[] {
       return moves
     }
     case 'auction':
+    case 'trade':
       return []
   }
 }

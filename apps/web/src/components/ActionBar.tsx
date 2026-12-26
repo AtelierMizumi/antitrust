@@ -16,6 +16,7 @@ interface ActionBarProps {
   onCommand: (cmd: Command, meta?: { rollPower?: number }) => void
   onRollChargeChange?: (power: number) => void
   onOpenManage: () => void
+  onOpenTrade?: () => void
 }
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
@@ -33,6 +34,7 @@ export function ActionBar({
   onCommand,
   onRollChargeChange,
   onOpenManage,
+  onOpenTrade,
 }: ActionBarProps) {
   const [charging, setCharging] = useState(false)
   const [chargeLevel, setChargeLevel] = useState(0)
@@ -154,8 +156,12 @@ export function ActionBar({
                 return
               }
               playSound('click', muted)
-              if (btn.command === null) onOpenManage()
-              else onCommand(btn.command, isRoll ? { rollPower: 0.6 } : undefined)
+              if (btn.command === null) {
+                if (btn.modal === 'trade') onOpenTrade?.()
+                else onOpenManage()
+              } else {
+                onCommand(btn.command, isRoll ? { rollPower: 0.6 } : undefined)
+              }
             }}
             className={`tnum relative inline-flex items-center gap-1.5 overflow-hidden px-4 py-2 text-sm sm:px-5 sm:py-2.5 ${VARIANT_CLASSES[btn.variant]}`}
           >

@@ -289,6 +289,7 @@ export function createFeltCenterTexture(
   boardName: string,
   potLabel: string | null,
   maxAnisotropy: number,
+  feltColors: readonly [string, string, string] = ['#3C6A57', '#2B4A3E', '#1F372E'],
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas')
   canvas.width = 1024
@@ -296,9 +297,9 @@ export function createFeltCenterTexture(
   const ctx = canvas.getContext('2d')
   if (ctx) {
     const grad = ctx.createRadialGradient(460, 420, 80, 512, 512, 680)
-    grad.addColorStop(0, '#3C6A57')
-    grad.addColorStop(0.55, '#2B4A3E')
-    grad.addColorStop(1, '#1F372E')
+    grad.addColorStop(0, feltColors[0])
+    grad.addColorStop(0.55, feltColors[1])
+    grad.addColorStop(1, feltColors[2])
     ctx.fillStyle = grad
     ctx.fillRect(0, 0, 1024, 1024)
 

@@ -44,6 +44,7 @@ export type UiIconName =
   | 'send'
   | 'logout'
   | 'crown'
+  | 'trade'
 
 function uiIconPaths(name: UiIconName) {
   switch (name) {
@@ -298,6 +299,15 @@ function uiIconPaths(name: UiIconName) {
       )
     case 'crown':
       return <path d="m3 18 2-10 4.5 4L12 5l2.5 7L19 8l2 10H3Z" />
+    case 'trade':
+      return (
+        <>
+          <path d="m16 4 4 4-4 4" />
+          <path d="M4 8h16" />
+          <path d="m8 20-4-4 4-4" />
+          <path d="M20 16H4" />
+        </>
+      )
   }
 }
 

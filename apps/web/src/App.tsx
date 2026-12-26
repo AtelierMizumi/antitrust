@@ -11,10 +11,12 @@ import { EnvironmentScene } from './components/EnvironmentScene'
 import { HistoryDrawer } from './components/HistoryDrawer'
 import { Lobby, type LobbyMode } from './components/Lobby'
 import { AuctionModal, DebtModal, GameOverModal, ManageModal } from './components/Modals'
+import { SceneSwitcher } from './components/SceneSwitcher'
 import { UiIcon, type UiIconName } from './components/SvgIcons'
 import { TableSeats } from './components/TableSeats'
-import { nextActor, openAuction, pendingFor } from './game/deriveMoves'
-import { DEFAULT_ENVIRONMENT, type EnvironmentId } from './game/environments'
+import { TradeComposeModal, TradeIncomingModal } from './components/TradeModal'
+import { nextActor, openAuction, openTrade, pendingFor } from './game/deriveMoves'
+import { type EnvironmentId, loadSavedEnvironment, saveEnvironment } from './game/environments'
 import { type LogEntry, renderEvent } from './game/eventText'
 import { applyCommand, botMove, movesFor, startLocalGame } from './game/localGame'
 import {
@@ -71,7 +73,7 @@ export function App() {
   const initialRoomCode = useMemo(() => parseRoomCodeFromSearch(window.location.search), [])
   const [lang, setLang] = useState<Lang>('vi')
   const [muted, setMuted] = useState(false)
-  const [environment, setEnvironment] = useState<EnvironmentId>(DEFAULT_ENVIRONMENT)
+  const [environment, setEnvironment] = useState<EnvironmentId>(() => loadSavedEnvironment())
   const [lobbyMode, setLobbyMode] = useState<LobbyMode>(initialRoomCode ? 'online' : 'local')
   const [seats, setSeats] = useState<Seat[]>(DEFAULT_SEATS)
   const [settings, setSettings] = useState<Settings>({ ...classicMode.settings })
@@ -89,6 +91,8 @@ export function App() {
   const [rollChargePower, setRollChargePower] = useState(0)
   const [lastMoved, setLastMoved] = useState<MoveAnimation | null>(null)
   const [manageOpen, setManageOpen] = useState(false)
+  const [tradeOpen, setTradeOpen] = useState(false)
+  const [tradeTargetId, setTradeTargetId] = useState<PlayerId | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [selectedTile, setSelectedTile] = useState<TileIndex | null>(null)
   const [activeCard, setActiveCard] = useState<Card | null>(null)
@@ -160,6 +164,8 @@ export function App() {
     setRollChargePower(0)
     setActiveCard(null)
     setManageOpen(false)
+    setTradeOpen(false)
+    setTradeTargetId(null)
     setHistoryOpen(false)
     setSelectedTile(null)
   }, [])
@@ -491,6 +497,23 @@ export function App() {
     }
     return null
   }, [activeAuction, activeHuman, humanIds])
+  const activeTrade = game ? openTrade(game) : null
+  const canQuickTradeWith = useCallback(
+    (playerId: PlayerId): boolean => {
+      if (!game || activeHuman === null || playerId === activeHuman) return false
+      if (pendingFor(game, activeHuman)?.kind !== 'manage') return false
+      return game.state.players[playerId]?.status === 'active'
+    },
+    [game, activeHuman],
+  )
+  const handleQuickTrade = useCallback((playerId: PlayerId) => {
+    setTradeTargetId(playerId)
+    setTradeOpen(true)
+  }, [])
+  const handleEnvironmentChange = useCallback((nextEnv: EnvironmentId) => {
+    setEnvironment(nextEnv)
+    saveEnvironment(nextEnv)
+  }, [])
   const activeDebt = useMemo(() => {
     if (!game || activeHuman === null) return null
     const p = pendingFor(game, activeHuman)
@@ -527,7 +550,10 @@ export function App() {
   }, [game])
 
   return (
-    <div className={`relative flex min-h-dvh flex-col text-ink ${game ? 'overflow-hidden' : ''}`}>
+    <div
+      data-env={environment}
+      className={`relative flex min-h-dvh flex-col text-ink ${game ? 'overflow-hidden' : ''}`}
+    >
       {!game && <EnvironmentScene environment={environment} />}
 
       {/* Full-viewport interactive 3D tabletop during active match */}
@@ -613,6 +639,14 @@ export function App() {
               </button>
             )}
             {game && (
+              <SceneSwitcher
+                environment={environment}
+                lang={lang}
+                muted={muted}
+                onChange={handleEnvironmentChange}
+              />
+            )}
+            {game && (
               <button
                 type="button"
                 aria-label={t(lang, 'history.open')}
@@ -679,7 +713,7 @@ export function App() {
             chatUnread={chatUnread}
             onSeatsChange={setSeats}
             onSettingsChange={setSettings}
-            onEnvironmentChange={setEnvironment}
+            onEnvironmentChange={handleEnvironmentChange}
             onStart={startGame}
           />
         </main>
@@ -699,6 +733,8 @@ export function App() {
                 hostPlayerId={isOnline ? (p2pSnap?.hostPlayerId ?? null) : null}
                 reactions={reactions}
                 layout="strip"
+                canTradeWith={canQuickTradeWith}
+                onQuickTrade={handleQuickTrade}
               />
             </div>
           </div>
@@ -714,6 +750,8 @@ export function App() {
                 hostPlayerId={isOnline ? (p2pSnap?.hostPlayerId ?? null) : null}
                 reactions={reactions}
                 layout="rail"
+                canTradeWith={canQuickTradeWith}
+                onQuickTrade={handleQuickTrade}
               />
             </div>
           </aside>
@@ -729,6 +767,8 @@ export function App() {
                 hostPlayerId={isOnline ? (p2pSnap?.hostPlayerId ?? null) : null}
                 reactions={reactions}
                 layout="rail"
+                canTradeWith={canQuickTradeWith}
+                onQuickTrade={handleQuickTrade}
               />
             </div>
           </aside>
@@ -779,6 +819,30 @@ export function App() {
               )}
             </div>
 
+            {activeTrade && humanIds.has(activeTrade.from) && !humanIds.has(activeTrade.to) && (
+              <div className="pointer-events-auto flex items-center gap-2 rounded-full border-2 border-ink bg-gold-bright/95 px-3 py-1 text-xs font-extrabold text-ink shadow-[0_3px_0_#9b6e43]">
+                <UiIcon name="trade" className="h-3.5 w-3.5" />
+                <span>
+                  {t(lang, 'trade.waitingBanner', {
+                    name: game.state.players[activeTrade.to]?.name ?? `#${activeTrade.to}`,
+                  })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    runCommand({
+                      type: 'cancelTrade',
+                      player: activeTrade.from,
+                      tradeId: activeTrade.id,
+                    })
+                  }
+                  className="btn-tactile btn-tactile-neutral px-2 py-0.5 text-[11px]"
+                >
+                  {t(lang, 'trade.cancel')}
+                </button>
+              </div>
+            )}
+
             <div className="pointer-events-auto">
               <ActionBar
                 game={game}
@@ -789,6 +853,10 @@ export function App() {
                 onCommand={runCommand}
                 onRollChargeChange={setRollChargePower}
                 onOpenManage={() => setManageOpen(true)}
+                onOpenTrade={() => {
+                  setTradeTargetId(null)
+                  setTradeOpen(true)
+                }}
               />
             </div>
           </div>
@@ -831,6 +899,34 @@ export function App() {
           lang={lang}
           onCommand={runCommand}
           onClose={() => setManageOpen(false)}
+        />
+      )}
+
+      {game &&
+        tradeOpen &&
+        activeHuman !== null &&
+        pendingFor(game, activeHuman)?.kind === 'manage' && (
+          <TradeComposeModal
+            game={game}
+            from={activeHuman}
+            initialTarget={tradeTargetId}
+            lang={lang}
+            muted={muted}
+            onCommand={runCommand}
+            onClose={() => {
+              setTradeOpen(false)
+              setTradeTargetId(null)
+            }}
+          />
+        )}
+
+      {game && activeTrade && humanIds.has(activeTrade.to) && (
+        <TradeIncomingModal
+          game={game}
+          trade={activeTrade}
+          lang={lang}
+          muted={muted}
+          onCommand={runCommand}
         />
       )}
 

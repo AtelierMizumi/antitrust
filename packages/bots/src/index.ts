@@ -7,11 +7,12 @@ import {
   chooseDebtAction,
   chooseJailAction,
   chooseManageAction,
+  chooseTradeResponse,
   evaluateTileValue,
 } from './valuation'
 
 export type { BotDifficulty }
-export { computeSafetyReserve, evaluateTileValue, expectedRentAhead }
+export { chooseTradeResponse, computeSafetyReserve, evaluateTileValue, expectedRentAhead }
 
 function findOpenAuction(
   game: Game,
@@ -52,6 +53,7 @@ function isLegalChoice(
   return legal.some((m) => {
     if (m.type !== cmd.type || m.player !== cmd.player) return false
     if ('tile' in m && 'tile' in cmd) return m.tile === cmd.tile
+    if ('tradeId' in m && 'tradeId' in cmd) return m.tradeId === cmd.tradeId
     return true
   })
 }
@@ -96,6 +98,9 @@ export function botCommand(
         break
       case 'debt':
         choice = chooseDebtAction(game, player, pend.amount, legal, difficulty)
+        break
+      case 'trade':
+        choice = chooseTradeResponse(game, player, pend, difficulty)
         break
       case 'auction':
         choice = null

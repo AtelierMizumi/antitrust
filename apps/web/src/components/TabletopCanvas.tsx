@@ -12,6 +12,7 @@ import {
   TabletopEngine,
 } from '../scene/TabletopEngine'
 import { Board } from './Board'
+import { EnvironmentScene } from './EnvironmentScene'
 import { UiIcon } from './SvgIcons'
 
 interface TabletopCanvasProps {
@@ -89,6 +90,10 @@ export function TabletopCanvas({
   }, [game, lang, muted])
 
   useEffect(() => {
+    engineRef.current?.setEnvironment(environment)
+  }, [environment])
+
+  useEffect(() => {
     engineRef.current?.syncMoveAnimation(lastMoved)
   }, [lastMoved])
 
@@ -102,7 +107,8 @@ export function TabletopCanvas({
 
   if (webglFailed) {
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-2 overflow-auto px-3 pt-20 pb-28">
+      <div className="relative flex h-full w-full flex-col items-center justify-center gap-2 overflow-auto px-3 pt-20 pb-28">
+        <EnvironmentScene environment={environment} />
         <div className="rounded-full border border-oak-dark bg-paper/95 px-3 py-1 text-xs font-bold text-ink">
           {t(lang, 'webgl.fallback')}
         </div>

@@ -11,6 +11,7 @@ export type SoundEffect =
   | 'jail'
   | 'gavel'
   | 'turn'
+  | 'trade'
   | 'win'
   | 'bankrupt'
 
@@ -18,6 +19,7 @@ const PRIORITY: readonly SoundEffect[] = [
   'win',
   'bankrupt',
   'jail',
+  'trade',
   'gavel',
   'buy',
   'rent',
@@ -50,7 +52,11 @@ export function soundForEvents(events: readonly GameEvent[]): SoundEffect | null
         found.add('rent')
         break
       case 'cardDrawn':
+      case 'tradeProposed':
         found.add('card')
+        break
+      case 'tradeAccepted':
+        found.add('trade')
         break
       case 'diceRolled':
         found.add('dice')
@@ -149,6 +155,11 @@ export function playSound(effect: SoundEffect, muted: boolean): void {
       case 'turn':
         tone(ctx, 523, 523, 0, 0.09, 0.04, 'sine')
         tone(ctx, 698, 698, 0.085, 0.14, 0.045, 'sine')
+        break
+      case 'trade':
+        tone(ctx, 494, 494, 0, 0.08, 0.045, 'triangle')
+        tone(ctx, 659, 659, 0.075, 0.09, 0.05, 'sine')
+        tone(ctx, 784, 784, 0.15, 0.14, 0.05, 'sine')
         break
       case 'jail':
         tone(ctx, 190, 110, 0, 0.18, 0.065, 'triangle')

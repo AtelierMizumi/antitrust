@@ -45,6 +45,10 @@ export function extractReactions(events: readonly GameEvent[], seqStart: number)
       case 'auctionWon':
         push({ player: ev.player, kind: 'celebrate', amount: ev.amount })
         break
+      case 'tradeAccepted':
+        push({ player: ev.from, kind: 'celebrate' })
+        push({ player: ev.to, kind: 'celebrate' })
+        break
       case 'gameEnded':
         push({ player: ev.winner, kind: 'crown' })
         break
@@ -62,11 +66,15 @@ function eventPriority(ev: GameEvent): number {
     case 'bankrupt':
       return 4
     case 'auctionWon':
+    case 'tradeAccepted':
     case 'rentPaid':
     case 'jailed':
     case 'jailReleased':
       return 3
     case 'bought':
+    case 'tradeProposed':
+    case 'tradeRejected':
+    case 'tradeCancelled':
     case 'cardDrawn':
     case 'built':
     case 'soldHouses':
