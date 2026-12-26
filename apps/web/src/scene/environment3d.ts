@@ -149,8 +149,8 @@ function buildParkDiorama(layout: BoardLayout, woodTexture: THREE.Texture): Envi
   addTableBase(group, layout, woodTexture, 0.62)
 
   // Hoan Kiem Lake in the back-right quadrant
-  const lakeX = layout.tableHalfWidth + 5.8
-  const lakeZ = -layout.tableHalfDepth - 4.4
+  const lakeX = layout.tableHalfWidth + 4.3
+  const lakeZ = -layout.tableHalfDepth - 2.6
   const lake = new THREE.Mesh(
     new THREE.CircleGeometry(9.6, 36),
     new THREE.MeshStandardMaterial({
@@ -220,14 +220,14 @@ function buildParkDiorama(layout: BoardLayout, woodTexture: THREE.Texture): Envi
   bridge.rotation.y = 0.35
   group.add(bridge)
 
-  const edge = Math.max(layout.tableHalfWidth, layout.tableHalfDepth) + 4.4
+  const edge = Math.max(layout.tableHalfWidth, layout.tableHalfDepth) + 2.8
   const treeSpecs: Array<[number, number, number]> = [
-    [-edge - 1.2, -edge + 1.5, 1.35],
-    [-edge - 2.6, -edge + 6.4, 1.05],
-    [-edge + 2.8, -edge - 1.4, 1.15],
-    [-edge - 1.5, edge - 1.0, 1.25],
-    [edge + 1.8, edge - 0.5, 1.3],
-    [edge + 4.8, edge - 4.8, 1.05],
+    [-edge - 0.8, -edge + 1.2, 1.35],
+    [-edge - 2.0, -edge + 5.8, 1.05],
+    [-edge + 2.4, -edge - 0.8, 1.15],
+    [-edge - 1.1, edge - 1.0, 1.25],
+    [edge + 1.3, edge - 0.5, 1.3],
+    [edge + 3.8, edge - 4.4, 1.05],
   ]
   for (const [tx, tz, sc] of treeSpecs) {
     const t = createTree(tx, tz, sc)
@@ -289,8 +289,8 @@ function buildCafeDiorama(layout: BoardLayout, woodTexture: THREE.Texture): Envi
   // 4 corner dark-timber lantern posts with hanging glowing silk lanterns
   const postMat = new THREE.MeshStandardMaterial({ color: '#2A1910', roughness: 0.65 })
   const lanternPalette = ['#D9533D', '#F4B254', '#E37B3E', '#F6E3B8']
-  const px = layout.tableHalfWidth + 2.4
-  const pz = layout.tableHalfDepth + 2.2
+  const px = layout.tableHalfWidth + 1.45
+  const pz = layout.tableHalfDepth + 1.35
   const postCoords: Array<[number, number]> = [
     [-px, -pz],
     [px, -pz],
@@ -302,18 +302,20 @@ function buildCafeDiorama(layout: BoardLayout, woodTexture: THREE.Texture): Envi
     const post = new THREE.Group()
     post.position.set(lx, -1.0, lz)
 
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 4.9, 8), postMat)
-    pole.position.y = 2.45
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 4.2, 8), postMat)
+    pole.position.y = 2.1
     pole.castShadow = true
     post.add(pole)
 
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.1, 0.1), postMat)
     const dirX = lx < 0 ? 1 : -1
-    arm.position.set(dirX * 0.5, 4.78, 0)
+    const dirZ = lz < 0 ? 1 : -1
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.1, 0.1), postMat)
+    arm.position.set(dirX * 0.52, 4.08, dirZ * 0.2)
+    arm.rotation.y = dirX * dirZ * -0.25
     post.add(arm)
 
     const hang = new THREE.Group()
-    hang.position.set(dirX * 0.92, 4.75, 0)
+    hang.position.set(dirX * 0.94, 4.05, dirZ * 0.36)
     const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.5, 6), postMat)
     cord.position.y = -0.25
     hang.add(cord)
@@ -354,7 +356,7 @@ function buildCafeDiorama(layout: BoardLayout, woodTexture: THREE.Texture): Envi
   })
 
   // Stylized Hanoi Old Quarter colonial facade backdrop along north edge
-  const wallZ = -layout.tableHalfDepth - 6.6
+  const wallZ = -layout.tableHalfDepth - 4.8
   const facadeMat = new THREE.MeshStandardMaterial({ color: '#A57546', roughness: 0.88 })
   const eaveMat = new THREE.MeshStandardMaterial({ color: '#4E2C1B', roughness: 0.78 })
   const windowGlowMat = new THREE.MeshStandardMaterial({
@@ -475,8 +477,8 @@ function buildRooftopDiorama(layout: BoardLayout, woodTexture: THREE.Texture): E
 
   // Sandstone parapet low wall around the back and sides
   const parapetMat = new THREE.MeshStandardMaterial({ color: '#8A676A', roughness: 0.86 })
-  const wallX = layout.tableHalfWidth + 5.7
-  const wallZ = layout.tableHalfDepth + 5.2
+  const wallX = layout.tableHalfWidth + 3.8
+  const wallZ = layout.tableHalfDepth + 3.6
   const backWall = new THREE.Mesh(new THREE.BoxGeometry(wallX * 2 + 0.6, 1.35, 0.55), parapetMat)
   backWall.position.set(0, -0.35, -wallZ)
   group.add(backWall)
@@ -548,8 +550,8 @@ function buildRooftopDiorama(layout: BoardLayout, woodTexture: THREE.Texture): E
 
   // 4 slender rooftop iron poles + catenary Edison string lights
   const poleMat = new THREE.MeshStandardMaterial({ color: '#241826', roughness: 0.6 })
-  const px = layout.tableHalfWidth + 3.0
-  const pz = layout.tableHalfDepth + 2.8
+  const px = layout.tableHalfWidth + 1.55
+  const pz = layout.tableHalfDepth + 1.45
   const corners: Array<[number, number]> = [
     [-px, -pz],
     [px, -pz],
@@ -557,8 +559,8 @@ function buildRooftopDiorama(layout: BoardLayout, woodTexture: THREE.Texture): E
     [-px, pz],
   ]
   for (const [cx, cz] of corners) {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 5.1, 8), poleMat)
-    pole.position.set(cx, 1.55, cz)
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 4.2, 8), poleMat)
+    pole.position.set(cx, 1.1, cz)
     group.add(pole)
   }
 
@@ -573,9 +575,9 @@ function buildRooftopDiorama(layout: BoardLayout, woodTexture: THREE.Texture): E
     const a = corners[aIdx]
     const b = corners[bIdx]
     if (!a || !b) continue
-    const start = new THREE.Vector3(a[0], 3.95, a[1])
-    const mid = new THREE.Vector3((a[0] + b[0]) / 2, 3.05, (a[1] + b[1]) / 2)
-    const end = new THREE.Vector3(b[0], 3.95, b[1])
+    const start = new THREE.Vector3(a[0], 3.15, a[1])
+    const mid = new THREE.Vector3((a[0] + b[0]) / 2, 2.85, (a[1] + b[1]) / 2)
+    const end = new THREE.Vector3(b[0], 3.15, b[1])
     const curve = new THREE.QuadraticBezierCurve3(start, mid, end)
 
     const wireGeo = new THREE.TubeGeometry(curve, 18, 0.025, 6, false)

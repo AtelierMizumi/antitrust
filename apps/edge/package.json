@@ -1,6 +1,6 @@
 {
   "name": "@antitrust/edge",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Cloudflare Worker: static hosting, WebSocket signaling lobby and TURN credential issuer. No game state lives here.",

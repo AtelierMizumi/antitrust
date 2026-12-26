@@ -5,6 +5,7 @@ export { RoomSignalingDO }
 
 export interface Env {
   ROOMS: DurableObjectNamespace<RoomSignalingDO>
+  ASSETS?: Fetcher
   TURN_KEY_ID?: string
   TURN_API_TOKEN?: string
   ALLOWED_ORIGINS?: string
@@ -124,6 +125,10 @@ export default {
       const id = env.ROOMS.idFromName(rawCode)
       const stub = env.ROOMS.get(id)
       return stub.fetch(request)
+    }
+
+    if (env.ASSETS) {
+      return env.ASSETS.fetch(request)
     }
 
     return jsonResponse({ error: 'not_found' }, 404, corsHeaders)

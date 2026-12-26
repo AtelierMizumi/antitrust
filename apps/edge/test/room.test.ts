@@ -384,4 +384,32 @@ describe('antitrust edge signaling worker', () => {
     )
     expect(denied.status).toBe(403)
   })
+
+  it('delegates non-API routes to env.ASSETS when bound and returns 404 when absent', async () => {
+    const called: string[] = []
+    const envWithAssets: Env = {
+      ROOMS: {} as Env['ROOMS'],
+      ASSETS: {
+        fetch: async (req: RequestInfo | URL) => {
+          const url = typeof req === 'string' ? req : req instanceof URL ? req.toString() : req.url
+          called.push(url)
+          return new Response('<html>spa</html>', {
+            status: 200,
+            headers: { 'Content-Type': 'text/html' },
+          })
+        },
+      } as Fetcher,
+    }
+
+    const spaRes = await worker.fetch(new Request('https://edge.local/'), envWithAssets)
+    expect(spaRes.status).toBe(200)
+    expect(await spaRes.text()).toBe('<html>spa</html>')
+    expect(called).toEqual(['https://edge.local/'])
+
+    const notFound = await worker.fetch(new Request('https://edge.local/missing'), {
+      ROOMS: {} as Env['ROOMS'],
+    })
+    expect(notFound.status).toBe(404)
+    expect(await notFound.json()).toEqual({ error: 'not_found' })
+  })
 })

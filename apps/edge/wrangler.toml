@@ -2,6 +2,14 @@ name = "antitrust-edge"
 main = "src/index.ts"
 compatibility_date = "2025-12-01"
 
+# Serve the built SPA from the same origin as the signaling Worker.
+# Run `pnpm build` before `pnpm --filter @antitrust/edge deploy`.
+[assets]
+directory = "../web/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/health", "/turn", "/rooms/*"]
+
 [[durable_objects.bindings]]
 name = "ROOMS"
 class_name = "RoomSignalingDO"
@@ -9,3 +17,8 @@ class_name = "RoomSignalingDO"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RoomSignalingDO"]
+
+# Optional secrets (configure via `wrangler secret put <NAME>`):
+# - TURN_KEY_ID: Cloudflare Calls TURN key id (falls back to public STUN when unset)
+# - TURN_API_TOKEN: Cloudflare Calls TURN API token
+# - ALLOWED_ORIGINS: Comma-separated allowed origins for /turn CORS & Origin check

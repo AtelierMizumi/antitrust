@@ -1,6 +1,6 @@
 {
   "name": "@antitrust/web",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Antitrust game client (static SPA, deployed on Cloudflare).",

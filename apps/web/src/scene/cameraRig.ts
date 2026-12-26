@@ -40,7 +40,7 @@ function initialDistance(layout: BoardLayout, viewportAspect: number): number {
   const safeAspect = Math.max(0.4, viewportAspect)
   const boardSpan = Math.max(layout.boardHalfWidth, layout.boardHalfDepth) * 2
   const base = boardSpan * 1.18
-  return safeAspect < 1 ? base * Math.min(2.1, 1.08 / safeAspect) : base * 1.05
+  return safeAspect < 1 ? base * Math.min(2.1, 1.08 / safeAspect) : base * 1.15
 }
 
 export function createCameraState(layout: BoardLayout, viewportAspect = 1.6): CameraState {

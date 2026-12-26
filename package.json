@@ -1,6 +1,6 @@
 {
   "name": "antitrust",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Antitrust — a multiplayer property-trading board game for 2–30 players with player-made game modes.",

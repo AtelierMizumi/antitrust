@@ -1,29 +1,83 @@
 # Antitrust
 
-A deterministic multiplayer property-trading board game for 2–30 players, playable right in the browser with customizable modes.
+[![CI](https://github.com/AtelierMizumi/antitrust/actions/workflows/ci.yml/badge.svg)](https://github.com/AtelierMizumi/antitrust/actions/workflows/ci.yml)
+
+**Play live:** [https://antitrust-edge.thuanc177.workers.dev](https://antitrust-edge.thuanc177.workers.dev)
+
+Antitrust is a deterministic multiplayer property-trading board game for **2–30 players** that runs right in your browser — no downloads, no sign-ups, and no authoritative server storing your match. Pull up a chair around a sunlit 3D tabletop in **Hồ Hoàn Kiếm Park**, switch mid-match to an **Old Quarter Café** at night or a **Red River Rooftop** at sunset, shake physical 3D dice, peel cards to reveal them, bid in sealed auctions, and trade deeds with friends or smart bots.
+
+## Features (v1.0.0)
+
+- **Living Tabletop 3D UI (`apps/web`)**: Full-viewport Three.js tabletop with smooth pan/zoom/orbit camera, automatic 2D fallback if WebGL is unavailable, and three live-switchable scenes (**Công viên Hồ Hoàn Kiếm**, **Cà phê Phố Cổ**, **Sân thượng Sông Hồng**).
+- **Tactile party-game juice**: Hold-to-shake 3D dice throw, drag-to-peel Luck/Market card reveals, animated pawn hop arcs, pulsing active-turn halo, Web Audio foley (with mute toggle), inline SVG reaction bubbles, and full Vietnamese / English (`vi`/`en`) support.
+- **Pure deterministic rules engine (`@antitrust/engine`)**: Supports 2–30 players on the 40-tile Hanoi board with seeded xoshiro128\*\* PRNG, exact integer money conservation (`sum(cash) + pot + bank === 0`), sealed-bid auctions, even building, mortgages, jail, and **player-to-player trading** (`proposeTrade` / `acceptTrade` / `rejectTrade` / `cancelTrade`).
+- **Smart bots (`@antitrust/bots`)**: `easy`, `normal`, and `hard` policies with color-group ROI valuation, 2d6 threat-based cash reserves, sealed auction bidding, smart debt liquidation, and **trade negotiation**.
+- **Serverless P2P multiplayer (`@antitrust/net` + `@antitrust/edge`)**: Create a room and share `?room=CODE` — peers connect directly via WebRTC star DataChannels with replica hash verification, desync self-healing, rate-limited chat & reactions, and a stateless Cloudflare Worker + Durable Object signaling relay.
 
 ## Architecture
 
 pnpm + Turborepo monorepo:
 
-- `packages/content` — Zod schemas, default Hanoi board (40 tiles), `luck`/`market` decks, and `classic` mode.
-- `packages/engine` — Pure, I/O-free deterministic rules engine (`createGame`, `apply`, `legalMoves`, `hashState`) with seeded xoshiro128\*\* PRNG. See [engine-rules-v0.md](./docs/specs/engine-rules-v0.md).
-- `packages/net` — Wire protocol envelopes, `SignalingClient`, `HostSession`, and `PeerSession` for replica-verified P2P play. See [0001-p2p-star.md](./docs/adr/0001-p2p-star.md).
-- `packages/bots` — Bot policy package (placeholder; web currently uses a local fallback policy).
-- `apps/web` — React 19 + Tailwind CSS v4 + Vite 8 static client (bilingual `vi`/`en`). Target visual direction: [visual-direction.md](./docs/specs/visual-direction.md).
-- `apps/edge` — Cloudflare Worker entry for static hosting, WebSocket signaling relay, and TURN credentials (no game state stored on the server).
+| Package            | Responsibility                                                                                                                                                                      |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/content` | Zod schemas, default Hanoi board (40 tiles), `luck`/`market` decks, and `classic` mode                                                                                              |
+| `packages/engine`  | Pure, I/O-free deterministic engine ([engine-rules-v0.md](./docs/specs/engine-rules-v0.md), [engine-rules-v1.md](./docs/specs/engine-rules-v1.md))                                  |
+| `packages/bots`    | Smart bot policies (`easy` / `normal` / `hard`) and trade evaluation                                                                                                                |
+| `packages/net`     | Wire protocol envelopes, `WebRtcStarHost`/`WebRtcStarPeer`, `HostSession`, and `PeerSession` ([0001-p2p-star.md](./docs/adr/0001-p2p-star.md))                                      |
+| `apps/web`         | React 19 + Tailwind CSS v4 + Vite 8 + Three.js client ([visual-direction.md](./docs/specs/visual-direction.md))                                                                     |
+| `apps/edge`        | Single-origin Cloudflare Worker serving static assets, WebSocket signaling (`RoomSignalingDO`), and optional TURN credentials ([deploy-cloudflare.md](./docs/deploy-cloudflare.md)) |
 
-## Commands
+## Local Development
+
+Requires **Node.js ≥ 26** and **pnpm**.
 
 ```bash
 pnpm install
-pnpm dev         # Start workspace dev tasks via Turbo
-pnpm check       # Biome check + typecheck + test across all packages
-pnpm build       # Build apps/web
+
+# Terminal 1 — stateless signaling Worker (WebSocket + /turn + /health)
+pnpm --filter @antitrust/edge exec wrangler dev --port 8787 --local
+
+# Terminal 2 — web client (proxies /rooms, /turn, /health to :8787)
+pnpm --filter @antitrust/web exec vite --port 5173
 ```
+
+## Quality Checks & Build
+
+```bash
+pnpm check   # Biome check + typecheck + tests across all 6 packages
+pnpm build   # Production Vite build (apps/web/dist)
+```
+
+## Deploy & CI/CD
+
+Antitrust deploys as a single-origin Cloudflare Worker (`antitrust-edge`) bundling `apps/web/dist` alongside the signaling Durable Object:
+
+```bash
+pnpm build
+pnpm --filter @antitrust/edge run deploy
+```
+
+> Use `run deploy` (not bare `deploy`) so pnpm runs the package script instead of pnpm's built-in `deploy` command.
+
+- **CI** ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)): Runs `pnpm check`, `pnpm build`, and `wrangler deploy --dry-run` on every push and PR to `main`.
+- **CD & Releases** ([`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml)): Automatically deploys on pushes to `main` and `v*.*.*` tags (when `CLOUDFLARE_API_TOKEN` & `CLOUDFLARE_ACCOUNT_ID` secrets are configured) and publishes a GitHub Release with generated notes on version tags.
+
+See [docs/deploy-cloudflare.md](./docs/deploy-cloudflare.md) for TURN/CORS secrets and setup details.
+
+## Versioning & Releases
+
+1. Bump `"version"` across the root and workspace `package.json` files.
+2. Commit and tag:
+
+   ```bash
+   git tag -a v1.x.y -m "Release v1.x.y — <summary>"
+   git push origin v1.x.y
+   ```
+3. The `Deploy` workflow validates, deploys to Cloudflare, and creates the GitHub Release.
 
 ## Roadmap
 
-- **v0 (current)** — Local play vs bots on the real deterministic engine, wire protocol + host/peer session core, initial static web client.
-- **v1** — **Living Tabletop UI overhaul** (see [visual-direction.md](./docs/specs/visual-direction.md): _Hồ Hoàn Kiếm Park_ scenery, tactile bevel controls, hop motion, reaction pops), live WebRTC star rooms through the Cloudflare Worker signaling relay, player-to-player trading, host migration.
-- **v2** — Dedicated `@antitrust/bots` heuristics, additional tabletop scenes (_Phố Cổ Café_, _Sông Hồng Rooftop_), balance simulation harness, custom mode/board editor.
+- **v0** — Local play vs bots on the deterministic engine, wire protocol + host/peer session core, initial static web client.
+- **v1.0.0 (live)** — _Living Tabletop_ 3D UI with 3 switchable scenes, smart `@antitrust/bots`, live WebRTC star P2P rooms on stateless Cloudflare Workers, player-to-player trading, automated CI/CD, and single-origin Cloudflare deploy.
+- **v1.1** — Configurable online turn timer (AFK guard), floating cash deltas (`+$200` / `-$450`), direct quick actions on tile popover, and trade counter-offers.
+- **v2** — Host migration on disconnect, balance simulation harness, custom mode/board editor.
