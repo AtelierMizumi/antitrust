@@ -73,11 +73,62 @@ describe('p2pRoom pure helpers', () => {
     ]
     const merged = buildOnlineMatchSeats(presence, bots)
     expect(merged).toEqual([
-      { peerId: 'peer_host_1', name: 'Host', isHost: true, isBot: false, playerId: 0 },
-      { peerId: 'peer_guest_2', name: 'Guest', isHost: false, isBot: false, playerId: 1 },
-      { peerId: null, name: 'Bot A', isHost: false, isBot: true, playerId: 2 },
-      { peerId: null, name: 'Bot B', isHost: false, isBot: true, playerId: 3 },
+      {
+        peerId: 'peer_host_1',
+        name: 'Host',
+        isHost: true,
+        isBot: false,
+        playerId: 0,
+        token: 'crown',
+        color: '#DC2626',
+      },
+      {
+        peerId: 'peer_guest_2',
+        name: 'Guest',
+        isHost: false,
+        isBot: false,
+        playerId: 1,
+        token: 'rocket',
+        color: '#EA580C',
+      },
+      {
+        peerId: null,
+        name: 'Bot A',
+        isHost: false,
+        isBot: true,
+        playerId: 2,
+        token: 'rook',
+        color: '#D97706',
+      },
+      {
+        peerId: null,
+        name: 'Bot B',
+        isHost: false,
+        isBot: true,
+        playerId: 3,
+        token: 'gem',
+        color: '#15803D',
+      },
     ])
+
+    // Explicit human choices & bot choices are preserved and avoid collisions
+    const customMap = new Map([['peer_guest_2', { token: 'crown', color: '#0F766E' }]])
+    const customBots = [
+      {
+        kind: 'bot' as const,
+        name: 'Bot X',
+        difficulty: 'normal' as const,
+        token: 'ship',
+        color: '#2563EB',
+      },
+    ]
+    const withCustom = buildOnlineMatchSeats(presence, customBots, customMap)
+    expect(withCustom[1]?.token).toBe('crown')
+    expect(withCustom[1]?.color).toBe('#0F766E')
+    expect(withCustom[0]?.token).not.toBe('crown')
+    expect(withCustom[0]?.color).not.toBe('#0F766E')
+    expect(withCustom[2]?.token).toBe('ship')
+    expect(withCustom[2]?.color).toBe('#2563EB')
 
     const manyBots = Array.from({ length: 35 }, (_, i) => ({
       kind: 'bot' as const,
@@ -665,6 +716,90 @@ describe('P2pRoomClient state machine', () => {
     guest3.destroy()
     guest2.destroy()
     guest1.destroy()
+    host.destroy()
+  })
+
+  it('syncs custom token shape & color across lobby roster and into match GameState', async () => {
+    const hub = new InMemoryHub()
+    const pool = createPairedRtcPool()
+
+    const makeDeps = (peerId: string): P2pRoomDeps => ({
+      origin: 'http://localhost:5173',
+      createSocket: () => hub.createSocket(),
+      rtcFactory: pool.rtcFactory,
+      fetchIce: async () => [],
+      getPeerId: () => peerId,
+      setTimeout: (fn, ms) => Number(globalThis.setTimeout(fn, Math.min(ms, 5))),
+      clearTimeout: (id) => globalThis.clearTimeout(id),
+      setInterval: () => 1,
+      clearInterval: () => {},
+    })
+
+    let hostSnap: P2pRoomSnapshot | null = null
+    let guestSnap: P2pRoomSnapshot | null = null
+    let hostGame: Game | null = null
+    let guestGame: Game | null = null
+
+    const host = new P2pRoomClient(
+      {
+        onSnapshot: (s) => {
+          hostSnap = s
+        },
+        onGameState: (g) => {
+          hostGame = g
+        },
+      },
+      makeDeps('peer_host_1'),
+    )
+    const guest = new P2pRoomClient(
+      {
+        onSnapshot: (s) => {
+          guestSnap = s
+        },
+        onGameState: (g) => {
+          guestGame = g
+        },
+      },
+      makeDeps('peer_guest_2'),
+    )
+
+    await host.createRoom('Host', 'TOK123')
+    await flush()
+    await guest.joinRoom('Lan', 'TOK123')
+    await flush()
+
+    guest.setLobbyAppearance('ship', '#0F766E')
+    await flush()
+    host.setLobbyAppearance('tower', '#D97706')
+    await flush()
+
+    // Invalid customization must be ignored safely
+    guest.setLobbyAppearance('nonexistent', 'not-a-hex')
+    await flush()
+
+    const findSeat = (snap: P2pRoomSnapshot | null, peerId: string) =>
+      snap?.seats.find((s) => s.peerId === peerId)
+
+    expect(findSeat(hostSnap, 'peer_guest_2')).toMatchObject({
+      token: 'ship',
+      color: '#0F766E',
+    })
+    expect(findSeat(guestSnap, 'peer_host_1')).toMatchObject({
+      token: 'tower',
+      color: '#D97706',
+    })
+
+    host.startMatch([], classicMode.settings, 55)
+    await flush()
+
+    const hg = hostGame as Game | null
+    const gg = guestGame as Game | null
+    expect(hg?.state.players[0]).toMatchObject({ token: 'tower', color: '#D97706' })
+    expect(hg?.state.players[1]).toMatchObject({ token: 'ship', color: '#0F766E' })
+    expect(gg?.state.players[0]).toMatchObject({ token: 'tower', color: '#D97706' })
+    expect(gg?.state.players[1]).toMatchObject({ token: 'ship', color: '#0F766E' })
+
+    guest.destroy()
     host.destroy()
   })
 })

@@ -2,17 +2,18 @@ import type { Settings } from '@antitrust/content'
 import { classicMode, MODES } from '@antitrust/content'
 import type { LobbyEmoteKind, WarmupScore } from '@antitrust/net'
 import { useRef, useState } from 'react'
-import { tokenColor, tokenName } from '../game/board'
 import { ENVIRONMENTS, type EnvironmentId, getEnvironment } from '../game/environments'
 import { formatMoney } from '../game/money'
 import { buildInviteUrl, type P2pRoomSnapshot } from '../game/p2pRoom'
 import { playSound } from '../game/sound'
+import { defaultAppearance, pickNextUnusedAppearance } from '../game/tokens'
 import type { BotDifficulty, Seat } from '../game/types'
 import type { Lang, TKey } from '../i18n'
 import { pickText, t } from '../i18n'
 import type { ChatEntry } from './ChatDrawer'
 import { LobbyLounge, type SeatEmoteBurst, type WarmupRollSnapshot } from './LobbyLounge'
 import { LobbyEmoteBubbleSvg, PawnSvg, UiIcon, type UiIconName } from './SvgIcons'
+import { TokenPickerTray } from './TokenPickerTray'
 
 const SEAT_INTERACT_BUTTONS: Array<{ emote: LobbyEmoteKind; icon: UiIconName; labelKey: TKey }> = [
   { emote: 'cheers', icon: 'cheers', labelKey: 'emote.cheers' },
@@ -51,6 +52,7 @@ interface LobbyProps {
   onRollWarmupDice: () => void
   onBotRollWarmup: () => void
   onQuickEmoteAll: (emote: LobbyEmoteKind) => void
+  onSelectMyAppearance: (token: string, color: string) => void
   onSeatsChange: (seats: Seat[]) => void
   onSettingsChange: (settings: Settings) => void
   modeId?: string
@@ -146,6 +148,7 @@ export function Lobby({
   onRollWarmupDice,
   onBotRollWarmup,
   onQuickEmoteAll,
+  onSelectMyAppearance,
   onSeatsChange,
   onSettingsChange,
   modeId = classicMode.id,
@@ -162,6 +165,7 @@ export function Lobby({
   )
   const [joinCode, setJoinCode] = useState(initialJoinCode)
   const [copied, setCopied] = useState(false)
+  const [openPickerKey, setOpenPickerKey] = useState<string | null>(null)
 
   const inOnlineRoom =
     mode === 'online' &&
@@ -185,17 +189,34 @@ export function Lobby({
   function addSeat() {
     if (seats.length >= maxSeats) return
     playSound('click', muted)
+    const usedTokens = new Set(seats.map((s, i) => s.token ?? defaultAppearance(i).token))
+    const usedColors = new Set(seats.map((s, i) => s.color ?? defaultAppearance(i).color))
+    const picked = pickNextUnusedAppearance(usedTokens, usedColors, seats.length)
     nextSeatKey.current += 1
     setSeatKeys((prev) => [...prev, `seat-${nextSeatKey.current}`])
     onSeatsChange([
       ...seats,
-      { kind: 'bot', name: t(lang, 'lobby.botName', { n: seats.length }), difficulty: 'normal' },
+      {
+        kind: 'bot',
+        name: t(lang, 'lobby.botName', { n: seats.length }),
+        difficulty: 'normal',
+        token: picked.token,
+        color: picked.color,
+      },
     ])
   }
 
   function addBotOnly() {
     if (onlineTotalSeats >= maxSeats) return
     playSound('click', muted)
+    const usedTokens = new Set<string>()
+    const usedColors = new Set<string>()
+    for (const [i, s] of (p2p?.seats ?? []).entries()) {
+      const def = defaultAppearance(i)
+      usedTokens.add(s.token ?? def.token)
+      usedColors.add(s.color ?? def.color)
+    }
+    const picked = pickNextUnusedAppearance(usedTokens, usedColors, onlineTotalSeats)
     nextSeatKey.current += 1
     setSeatKeys((prev) => [...prev, `seat-${nextSeatKey.current}`])
     onSeatsChange([
@@ -204,8 +225,15 @@ export function Lobby({
         kind: 'bot',
         name: t(lang, 'lobby.botName', { n: botSeats.length + 1 }),
         difficulty: 'normal',
+        token: picked.token,
+        color: picked.color,
       },
     ])
+  }
+
+  function togglePicker(key: string) {
+    playSound('click', muted)
+    setOpenPickerKey((prev) => (prev === key ? null : key))
   }
 
   function removeSeat(idx: number, allowBelowTwo = false) {
@@ -350,93 +378,130 @@ export function Lobby({
                 </p>
               </div>
 
-              <div className="flex max-h-[400px] flex-col gap-2 overflow-y-auto pt-4 pr-1">
+              <div className="flex max-h-[560px] flex-col gap-2 overflow-y-auto pt-4 pr-1">
                 {seats.map((seat, idx) => {
                   const seatKey = `local-${idx}`
                   const burst = seatBursts[seatKey]
+                  const fallback = defaultAppearance(idx)
+                  const seatToken = seat.token ?? fallback.token
+                  const seatColor = seat.color ?? fallback.color
+                  const pickerOpen = openPickerKey === seatKey
+                  const otherUsedTokens = new Set<string>()
+                  seats.forEach((other, j) => {
+                    if (j !== idx) otherUsedTokens.add(other.token ?? defaultAppearance(j).token)
+                  })
                   return (
                     <div
                       key={seatKeys[idx] ?? `seat-fallback-${seat.name}`}
-                      className={`relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-xl border-2 border-line bg-white/85 px-3 py-2 sm:flex sm:flex-wrap ${
-                        burst ? 'seat-nudge border-ink' : ''
-                      }`}
+                      className="flex flex-col"
                     >
-                      {burst && (
-                        <LobbyEmoteBubbleSvg
-                          key={burst.id}
-                          emote={burst.emote}
-                          fromName={burst.fromName}
-                          label={t(lang, `emote.${burst.emote}` as TKey)}
-                        />
-                      )}
-                      <PawnSvg
-                        token={tokenName(idx)}
-                        color={tokenColor(idx)}
-                        size={28}
-                        className="shrink-0"
-                      />
-                      <input
-                        type="text"
-                        value={seat.name}
-                        aria-label={`${t(lang, 'lobby.yourName')} ${idx + 1}`}
-                        onChange={(e) => updateSeat(idx, { name: e.target.value })}
-                        placeholder={t(lang, 'lobby.namePlaceholder')}
-                        className="min-w-0 flex-1 rounded-lg border-2 border-line bg-paper/60 px-2.5 py-1.5 text-sm font-semibold text-ink focus:border-ink focus:outline-none sm:min-w-[120px]"
-                      />
-                      <button
-                        type="button"
-                        disabled={seats.length <= 2}
-                        onClick={() => removeSeat(idx)}
-                        className="rounded-lg border border-transparent p-1.5 text-ink-soft hover:border-debt/40 hover:bg-debt/10 hover:text-debt disabled:opacity-30 sm:order-last"
-                        aria-label={`Remove seat ${idx + 1}`}
+                      <div
+                        className={`relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-xl border-2 bg-white/85 px-3 py-2 sm:flex sm:flex-wrap ${
+                          pickerOpen ? 'border-ink bg-white' : 'border-line'
+                        } ${burst ? 'seat-nudge border-ink' : ''}`}
                       >
-                        <UiIcon name="close" className="h-4 w-4" />
-                      </button>
-                      <div className="col-span-3 flex flex-wrap items-center gap-2 sm:contents">
-                        <select
-                          value={seat.kind}
-                          aria-label={`${t(lang, 'lobby.seats')} ${idx + 1}`}
-                          onChange={(e) =>
-                            updateSeat(idx, { kind: e.target.value === 'human' ? 'human' : 'bot' })
-                          }
-                          className="flex-1 rounded-lg border-2 border-line bg-paper px-2 py-1.5 text-sm font-semibold text-ink sm:flex-none"
+                        {burst && (
+                          <LobbyEmoteBubbleSvg
+                            key={burst.id}
+                            emote={burst.emote}
+                            fromName={burst.fromName}
+                            label={t(lang, `emote.${burst.emote}` as TKey)}
+                          />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => togglePicker(seatKey)}
+                          aria-label={`${t(lang, 'token.pickHint')} — ${seat.name || `Seat ${idx + 1}`}`}
+                          title={t(lang, 'token.pickHint')}
+                          className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 transition hover:scale-105 active:scale-95 ${
+                            pickerOpen
+                              ? 'border-coral-dark bg-grass shadow-[0_2px_0_#1f2933]'
+                              : 'border-line bg-paper/80 hover:border-ink'
+                          }`}
                         >
-                          <option value="human">{t(lang, 'lobby.human')}</option>
-                          <option value="bot">{t(lang, 'lobby.bot')}</option>
-                        </select>
-                        {seat.kind === 'bot' && (
+                          <PawnSvg token={seatToken} color={seatColor} size={28} />
+                        </button>
+                        <input
+                          type="text"
+                          value={seat.name}
+                          aria-label={`${t(lang, 'lobby.yourName')} ${idx + 1}`}
+                          onChange={(e) => updateSeat(idx, { name: e.target.value })}
+                          placeholder={t(lang, 'lobby.namePlaceholder')}
+                          className="min-w-0 flex-1 rounded-lg border-2 border-line bg-paper/60 px-2.5 py-1.5 text-sm font-semibold text-ink focus:border-ink focus:outline-none sm:min-w-[120px]"
+                        />
+                        <button
+                          type="button"
+                          disabled={seats.length <= 2}
+                          onClick={() => removeSeat(idx)}
+                          className="rounded-lg border border-transparent p-1.5 text-ink-soft hover:border-debt/40 hover:bg-debt/10 hover:text-debt disabled:opacity-30 sm:order-last"
+                          aria-label={`Remove seat ${idx + 1}`}
+                        >
+                          <UiIcon name="close" className="h-4 w-4" />
+                        </button>
+                        <div className="col-span-3 flex flex-wrap items-center gap-2 sm:contents">
                           <select
-                            value={seat.difficulty}
-                            aria-label={t(lang, 'lobby.difficulty')}
+                            value={seat.kind}
+                            aria-label={`${t(lang, 'lobby.seats')} ${idx + 1}`}
                             onChange={(e) =>
-                              updateSeat(idx, { difficulty: e.target.value as BotDifficulty })
+                              updateSeat(idx, {
+                                kind: e.target.value === 'human' ? 'human' : 'bot',
+                              })
                             }
                             className="flex-1 rounded-lg border-2 border-line bg-paper px-2 py-1.5 text-sm font-semibold text-ink sm:flex-none"
                           >
-                            <option value="easy">{t(lang, 'lobby.diff_easy')}</option>
-                            <option value="normal">{t(lang, 'lobby.diff_normal')}</option>
-                            <option value="hard">{t(lang, 'lobby.diff_hard')}</option>
+                            <option value="human">{t(lang, 'lobby.human')}</option>
+                            <option value="bot">{t(lang, 'lobby.bot')}</option>
                           </select>
-                        )}
-                        {idx > 0 && (
-                          <div className="flex shrink-0 items-center gap-1 rounded-lg border border-line bg-paper/75 px-1 py-0.5">
-                            {SEAT_INTERACT_BUTTONS.map((btn) => (
-                              <button
-                                key={btn.emote}
-                                type="button"
-                                title={`${t(lang, btn.labelKey)} ${seat.name}`}
-                                aria-label={`${t(lang, btn.labelKey)} ${seat.name}`}
-                                onClick={() =>
-                                  onInteractSeat(seatKey, seat.name || `Seat ${idx + 1}`, btn.emote)
-                                }
-                                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-felt transition hover:bg-grass active:scale-90"
-                              >
-                                <UiIcon name={btn.icon} className="h-3.5 w-3.5" />
-                              </button>
-                            ))}
-                          </div>
-                        )}
+                          {seat.kind === 'bot' && (
+                            <select
+                              value={seat.difficulty}
+                              aria-label={t(lang, 'lobby.difficulty')}
+                              onChange={(e) =>
+                                updateSeat(idx, { difficulty: e.target.value as BotDifficulty })
+                              }
+                              className="flex-1 rounded-lg border-2 border-line bg-paper px-2 py-1.5 text-sm font-semibold text-ink sm:flex-none"
+                            >
+                              <option value="easy">{t(lang, 'lobby.diff_easy')}</option>
+                              <option value="normal">{t(lang, 'lobby.diff_normal')}</option>
+                              <option value="hard">{t(lang, 'lobby.diff_hard')}</option>
+                            </select>
+                          )}
+                          {idx > 0 && (
+                            <div className="flex shrink-0 items-center gap-1 rounded-lg border border-line bg-paper/75 px-1 py-0.5">
+                              {SEAT_INTERACT_BUTTONS.map((btn) => (
+                                <button
+                                  key={btn.emote}
+                                  type="button"
+                                  title={`${t(lang, btn.labelKey)} ${seat.name}`}
+                                  aria-label={`${t(lang, btn.labelKey)} ${seat.name}`}
+                                  onClick={() =>
+                                    onInteractSeat(
+                                      seatKey,
+                                      seat.name || `Seat ${idx + 1}`,
+                                      btn.emote,
+                                    )
+                                  }
+                                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-felt transition hover:bg-grass active:scale-90"
+                                >
+                                  <UiIcon name={btn.icon} className="h-3.5 w-3.5" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       </div>
+                      {pickerOpen && (
+                        <TokenPickerTray
+                          lang={lang}
+                          token={seatToken}
+                          color={seatColor}
+                          usedTokens={otherUsedTokens}
+                          onChange={(nextToken, nextColor) =>
+                            updateSeat(idx, { token: nextToken, color: nextColor })
+                          }
+                          onClose={() => setOpenPickerKey(null)}
+                        />
+                      )}
                     </div>
                   )
                 })}
@@ -632,7 +697,7 @@ export function Lobby({
                 </div>
               </div>
 
-              <div className="flex max-h-[320px] flex-col gap-2 overflow-y-auto pt-4 pr-1">
+              <div className="flex max-h-[520px] flex-col gap-2 overflow-y-auto pt-4 pr-1">
                 {p2p.seats.map((seat, idx) => {
                   const isSelf = seat.peerId !== null && seat.peerId === p2p.peerId
                   const p2pReady =
@@ -642,100 +707,146 @@ export function Lobby({
                   const seatIsReady = seat.peerId !== null && readyPeers.has(seat.peerId)
                   const seatKey = seat.peerId ?? `bot-${idx}`
                   const burst = seatBursts[seatKey]
+                  const fallback = defaultAppearance(idx)
+                  const seatToken = seat.token ?? fallback.token
+                  const seatColor = seat.color ?? fallback.color
+                  const pickerOpen = isSelf && openPickerKey === 'online-self'
+                  const otherUsedTokens = new Set<string>()
+                  p2p.seats.forEach((other, j) => {
+                    if (j !== idx) otherUsedTokens.add(other.token ?? defaultAppearance(j).token)
+                  })
                   return (
-                    <div
-                      key={seat.peerId ?? `bot-${idx}-${seat.name}`}
-                      className={`relative flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-line bg-white/85 px-3 py-2 ${
-                        burst ? 'seat-nudge border-ink' : ''
-                      }`}
-                    >
-                      {burst && (
-                        <LobbyEmoteBubbleSvg
-                          key={burst.id}
-                          emote={burst.emote}
-                          fromName={burst.fromName}
-                          label={t(lang, `emote.${burst.emote}` as TKey)}
-                        />
-                      )}
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <PawnSvg
-                          token={tokenName(idx)}
-                          color={tokenColor(idx)}
-                          size={28}
-                          className="shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-display truncate text-sm font-extrabold text-ink">
-                              {seat.name}
-                            </span>
-                            {seat.isHost && (
-                              <span className="inline-flex items-center gap-0.5 rounded-md border border-oak-dark/50 bg-gold-bright/60 px-1.5 py-[1px] text-[10px] font-bold text-ink">
-                                <UiIcon name="crown" className="h-3 w-3" />
-                                {t(lang, 'p2p.roleHost')}
-                              </span>
-                            )}
-                            {isSelf && (
-                              <span className="rounded-md bg-felt px-1.5 py-[1px] text-[10px] font-bold text-paper">
-                                {t(lang, 'panel.you')}
-                              </span>
-                            )}
-                            {seat.isBot && (
-                              <span className="rounded-md border border-line bg-paper-warm px-1.5 py-[1px] text-[10px] font-bold text-ink-soft">
-                                {t(lang, 'panel.bot')}
-                              </span>
-                            )}
-                            {!seat.isBot && (
-                              <span
-                                className={`inline-flex items-center gap-0.5 rounded-md border px-1.5 py-[1px] text-[10px] font-bold ${
-                                  seatIsReady
-                                    ? 'border-cash/40 bg-grass text-cash'
-                                    : 'border-line bg-paper-warm text-ink-soft'
-                                }`}
-                              >
-                                {seatIsReady && <UiIcon name="check" className="h-2.5 w-2.5" />}
-                                {t(lang, seatIsReady ? 'lounge.readyBadge' : 'lounge.waitingBadge')}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                        {!isSelf && (
-                          <div className="flex items-center gap-1 rounded-lg border border-line bg-paper/75 px-1 py-0.5">
-                            {SEAT_INTERACT_BUTTONS.map((btn) => (
-                              <button
-                                key={btn.emote}
-                                type="button"
-                                title={`${t(lang, btn.labelKey)} ${seat.name}`}
-                                aria-label={`${t(lang, btn.labelKey)} ${seat.name}`}
-                                onClick={() => onInteractSeat(seatKey, seat.name, btn.emote)}
-                                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-felt transition hover:bg-grass active:scale-90"
-                              >
-                                <UiIcon name={btn.icon} className="h-3.5 w-3.5" />
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                        {!seat.isBot && (
-                          <span
-                            className={`h-2.5 w-2.5 rounded-full border border-ink/30 ${
-                              p2pReady ? 'bg-cash' : 'bg-gold-bright'
-                            }`}
-                            title={p2pReady ? 'P2P Connected' : 'Connecting'}
+                    <div key={seat.peerId ?? `bot-${idx}-${seat.name}`} className="flex flex-col">
+                      <div
+                        className={`relative flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 bg-white/85 px-3 py-2 ${
+                          pickerOpen ? 'border-ink bg-white' : 'border-line'
+                        } ${burst ? 'seat-nudge border-ink' : ''}`}
+                      >
+                        {burst && (
+                          <LobbyEmoteBubbleSvg
+                            key={burst.id}
+                            emote={burst.emote}
+                            fromName={burst.fromName}
+                            label={t(lang, `emote.${burst.emote}` as TKey)}
                           />
                         )}
-                        {isOnlineHost && !seat.isBot && !isSelf && seat.peerId && (
-                          <button
-                            type="button"
-                            onClick={() => onKickPeer(seat.peerId as string)}
-                            className="rounded-lg border border-debt/30 bg-debt/10 px-2 py-1 text-[11px] font-bold text-debt hover:bg-debt/20"
-                          >
-                            {t(lang, 'p2p.kick')}
-                          </button>
-                        )}
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          {isSelf ? (
+                            <button
+                              type="button"
+                              onClick={() => togglePicker('online-self')}
+                              aria-label={t(lang, 'token.pickHint')}
+                              title={t(lang, 'token.pickHint')}
+                              className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 transition hover:scale-105 active:scale-95 ${
+                                pickerOpen
+                                  ? 'border-coral-dark bg-grass shadow-[0_2px_0_#1f2933]'
+                                  : 'border-coral/70 bg-paper ring-2 ring-coral/25 hover:border-ink'
+                              }`}
+                            >
+                              <PawnSvg token={seatToken} color={seatColor} size={28} />
+                            </button>
+                          ) : (
+                            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-paper/70">
+                              <PawnSvg token={seatToken} color={seatColor} size={26} />
+                            </span>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-display truncate text-sm font-extrabold text-ink">
+                                {seat.name}
+                              </span>
+                              {seat.isHost && (
+                                <span className="inline-flex items-center gap-0.5 rounded-md border border-oak-dark/50 bg-gold-bright/60 px-1.5 py-[1px] text-[10px] font-bold text-ink">
+                                  <UiIcon name="crown" className="h-3 w-3" />
+                                  {t(lang, 'p2p.roleHost')}
+                                </span>
+                              )}
+                              {isSelf && (
+                                <span className="rounded-md bg-felt px-1.5 py-[1px] text-[10px] font-bold text-paper">
+                                  {t(lang, 'panel.you')}
+                                </span>
+                              )}
+                              {seat.isBot && (
+                                <span className="rounded-md border border-line bg-paper-warm px-1.5 py-[1px] text-[10px] font-bold text-ink-soft">
+                                  {t(lang, 'panel.bot')}
+                                </span>
+                              )}
+                              {!seat.isBot && (
+                                <span
+                                  className={`inline-flex items-center gap-0.5 rounded-md border px-1.5 py-[1px] text-[10px] font-bold ${
+                                    seatIsReady
+                                      ? 'border-cash/40 bg-grass text-cash'
+                                      : 'border-line bg-paper-warm text-ink-soft'
+                                  }`}
+                                >
+                                  {seatIsReady && <UiIcon name="check" className="h-2.5 w-2.5" />}
+                                  {t(
+                                    lang,
+                                    seatIsReady ? 'lounge.readyBadge' : 'lounge.waitingBadge',
+                                  )}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          {isSelf && (
+                            <button
+                              type="button"
+                              onClick={() => togglePicker('online-self')}
+                              className="rounded-lg border border-line bg-paper px-2 py-1 text-[11px] font-bold text-ink hover:border-ink hover:bg-grass"
+                            >
+                              {t(lang, 'token.pickHint')}
+                            </button>
+                          )}
+                          {!isSelf && (
+                            <div className="flex items-center gap-1 rounded-lg border border-line bg-paper/75 px-1 py-0.5">
+                              {SEAT_INTERACT_BUTTONS.map((btn) => (
+                                <button
+                                  key={btn.emote}
+                                  type="button"
+                                  title={`${t(lang, btn.labelKey)} ${seat.name}`}
+                                  aria-label={`${t(lang, btn.labelKey)} ${seat.name}`}
+                                  onClick={() => onInteractSeat(seatKey, seat.name, btn.emote)}
+                                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-felt transition hover:bg-grass active:scale-90"
+                                >
+                                  <UiIcon name={btn.icon} className="h-3.5 w-3.5" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {!seat.isBot && (
+                            <span
+                              className={`h-2.5 w-2.5 rounded-full border border-ink/30 ${
+                                p2pReady ? 'bg-cash' : 'bg-gold-bright'
+                              }`}
+                              title={p2pReady ? 'P2P Connected' : 'Connecting'}
+                            />
+                          )}
+                          {isOnlineHost && !seat.isBot && !isSelf && seat.peerId && (
+                            <button
+                              type="button"
+                              onClick={() => onKickPeer(seat.peerId as string)}
+                              className="rounded-lg border border-debt/30 bg-debt/10 px-2 py-1 text-[11px] font-bold text-debt hover:bg-debt/20"
+                            >
+                              {t(lang, 'p2p.kick')}
+                            </button>
+                          )}
+                        </div>
                       </div>
+                      {pickerOpen && (
+                        <TokenPickerTray
+                          lang={lang}
+                          token={seatToken}
+                          color={seatColor}
+                          usedTokens={otherUsedTokens}
+                          onChange={(nextToken, nextColor) =>
+                            onSelectMyAppearance(nextToken, nextColor)
+                          }
+                          onClose={() => setOpenPickerKey(null)}
+                        />
+                      )}
                     </div>
                   )
                 })}
@@ -760,36 +871,74 @@ export function Lobby({
                   <div className="flex flex-col gap-1.5">
                     {seats.map((seat, idx) => {
                       if (seat.kind !== 'bot') return null
+                      const botKey = `online-bot-${idx}`
+                      const fallback = defaultAppearance(idx)
+                      const botToken = seat.token ?? fallback.token
+                      const botColor = seat.color ?? fallback.color
+                      const pickerOpen = openPickerKey === botKey
+                      const otherUsedTokens = new Set<string>()
+                      p2p.seats.forEach((other) => {
+                        if (other.token && !(other.isBot && other.name === seat.name)) {
+                          otherUsedTokens.add(other.token)
+                        }
+                      })
                       return (
                         <div
                           key={seatKeys[idx] ?? `bot-cfg-${idx}-${seat.name}`}
-                          className="flex items-center gap-2 rounded-lg border border-line bg-white/85 px-2.5 py-1.5"
+                          className="flex flex-col"
                         >
-                          <input
-                            type="text"
-                            value={seat.name}
-                            onChange={(e) => updateSeat(idx, { name: e.target.value })}
-                            className="min-w-0 flex-1 rounded-md border border-line bg-paper/60 px-2 py-1 text-xs font-semibold text-ink focus:border-ink focus:outline-none"
-                          />
-                          <select
-                            value={seat.difficulty}
-                            onChange={(e) =>
-                              updateSeat(idx, { difficulty: e.target.value as BotDifficulty })
-                            }
-                            className="rounded-md border border-line bg-paper px-1.5 py-1 text-xs font-semibold text-ink"
-                          >
-                            <option value="easy">{t(lang, 'lobby.diff_easy')}</option>
-                            <option value="normal">{t(lang, 'lobby.diff_normal')}</option>
-                            <option value="hard">{t(lang, 'lobby.diff_hard')}</option>
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() => removeSeat(idx, true)}
-                            aria-label={`Remove bot ${idx + 1}`}
-                            className="rounded p-1 text-ink-soft hover:bg-debt/10 hover:text-debt"
-                          >
-                            <UiIcon name="close" className="h-3.5 w-3.5" />
-                          </button>
+                          <div className="flex items-center gap-2 rounded-lg border border-line bg-white/85 px-2.5 py-1.5">
+                            <button
+                              type="button"
+                              onClick={() => togglePicker(botKey)}
+                              aria-label={`${t(lang, 'token.pickHint')} — ${seat.name}`}
+                              title={t(lang, 'token.pickHint')}
+                              className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition hover:scale-105 ${
+                                pickerOpen
+                                  ? 'border-ink bg-grass'
+                                  : 'border-line bg-paper/75 hover:border-ink'
+                              }`}
+                            >
+                              <PawnSvg token={botToken} color={botColor} size={20} />
+                            </button>
+                            <input
+                              type="text"
+                              value={seat.name}
+                              onChange={(e) => updateSeat(idx, { name: e.target.value })}
+                              className="min-w-0 flex-1 rounded-md border border-line bg-paper/60 px-2 py-1 text-xs font-semibold text-ink focus:border-ink focus:outline-none"
+                            />
+                            <select
+                              value={seat.difficulty}
+                              onChange={(e) =>
+                                updateSeat(idx, { difficulty: e.target.value as BotDifficulty })
+                              }
+                              className="rounded-md border border-line bg-paper px-1.5 py-1 text-xs font-semibold text-ink"
+                            >
+                              <option value="easy">{t(lang, 'lobby.diff_easy')}</option>
+                              <option value="normal">{t(lang, 'lobby.diff_normal')}</option>
+                              <option value="hard">{t(lang, 'lobby.diff_hard')}</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => removeSeat(idx, true)}
+                              aria-label={`Remove bot ${idx + 1}`}
+                              className="rounded p-1 text-ink-soft hover:bg-debt/10 hover:text-debt"
+                            >
+                              <UiIcon name="close" className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                          {pickerOpen && (
+                            <TokenPickerTray
+                              lang={lang}
+                              token={botToken}
+                              color={botColor}
+                              usedTokens={otherUsedTokens}
+                              onChange={(nextToken, nextColor) =>
+                                updateSeat(idx, { token: nextToken, color: nextColor })
+                              }
+                              onClose={() => setOpenPickerKey(null)}
+                            />
+                          )}
                         </div>
                       )
                     })}

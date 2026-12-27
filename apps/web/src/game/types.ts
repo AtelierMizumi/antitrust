@@ -10,6 +10,8 @@ export interface Seat {
   kind: 'human' | 'bot'
   name: string
   difficulty: BotDifficulty
+  token?: string
+  color?: string
 }
 
 export type { BotDifficulty, Lang }

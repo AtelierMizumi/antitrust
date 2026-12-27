@@ -398,6 +398,13 @@ const vi = {
   'emote.action_applause': '{from} vỗ tay cổ vũ {to}',
   'emote.roomCheers': '{from} cụng ly với cả bàn!',
   'emote.roomWave': '{from} vẫy tay chào cả sảnh!',
+
+  'token.pickHint': 'Chọn quân cờ & màu',
+  'token.shapeLabel': 'Hình dáng quân cờ',
+  'token.colorLabel': 'Màu sơn',
+  'token.random': 'Ngẫu nhiên',
+  'token.inUse': 'Đang dùng',
+  'token.done': 'Xong',
 }
 
 export type TKey = keyof typeof vi
@@ -795,6 +802,13 @@ const en: Record<TKey, string> = {
   'emote.action_applause': '{from} applauded {to}',
   'emote.roomCheers': '{from} toasted the whole table!',
   'emote.roomWave': '{from} waved to everyone!',
+
+  'token.pickHint': 'Choose piece & color',
+  'token.shapeLabel': 'Piece shape',
+  'token.colorLabel': 'Paint color',
+  'token.random': 'Random',
+  'token.inUse': 'In use',
+  'token.done': 'Done',
 }
 
 export function interpolate(template: string, params?: Record<string, string | number>): string {

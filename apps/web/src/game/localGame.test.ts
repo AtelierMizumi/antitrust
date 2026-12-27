@@ -59,4 +59,16 @@ describe('localGame botMove integration', () => {
     expect(game.state.players).toHaveLength(6)
     expect(game.state.settings.maxPlayers).toBe(6)
   })
+
+  it('passes custom seat token and color into game.state.players and falls back cleanly', () => {
+    const customSeats: Seat[] = [
+      { kind: 'human', name: 'P1', difficulty: 'normal', token: 'ship', color: '#0F766E' },
+      { kind: 'bot', name: 'B1', difficulty: 'normal' },
+    ]
+    const { game } = startLocalGame(customSeats, classicMode.settings, 17)
+    expect(game.state.players[0]?.token).toBe('ship')
+    expect(game.state.players[0]?.color).toBe('#0F766E')
+    expect(game.state.players[1]?.token).toBeTruthy()
+    expect(game.state.players[1]?.color).toMatch(/^#[0-9A-Fa-f]{6}$/)
+  })
 })

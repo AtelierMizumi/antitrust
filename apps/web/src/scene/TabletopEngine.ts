@@ -753,6 +753,17 @@ export class TabletopEngine {
       }
       activeIds.add(p.id)
       let mesh = this.pawns.get(p.id)
+      const desiredSignature = `${p.token}|${p.color}`
+      if (mesh && mesh.userData.signature !== desiredSignature) {
+        this.scene.remove(mesh)
+        const mats = mesh.userData.materials as THREE.Material[] | undefined
+        if (Array.isArray(mats)) {
+          for (const m of mats) m.dispose()
+        }
+        const capTex = mesh.userData.capTexture as THREE.Texture | undefined
+        capTex?.dispose()
+        mesh = undefined
+      }
       if (!mesh) {
         mesh = createPawnMesh(p.token, p.color)
         this.pawns.set(p.id, mesh)
@@ -788,8 +799,9 @@ export class TabletopEngine {
         if (this.activeHop && this.activeHop.player === id) return
         const mesh = this.pawns.get(id)
         if (!mesh) return
-        const offset = tokenWorldOffset(stackIdx, tr)
+        const offset = tokenWorldOffset(stackIdx, tr, ids.length)
         mesh.position.set(tr.x + offset.dx, TILE_H, tr.z + offset.dz)
+        mesh.rotation.y = tr.rotationY
       })
     }
   }
@@ -1181,6 +1193,10 @@ export class TabletopEngine {
     for (const mesh of this.pawns.values()) {
       const capTex = mesh.userData.capTexture as THREE.Texture | undefined
       capTex?.dispose()
+      const mats = mesh.userData.materials as THREE.Material[] | undefined
+      if (Array.isArray(mats)) {
+        for (const m of mats) m.dispose()
+      }
     }
     if (this.renderer) {
       this.renderer.dispose()

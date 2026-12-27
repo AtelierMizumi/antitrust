@@ -23,6 +23,8 @@ export function startLocalGame(
     id,
     name: seat.name,
     isBot: seat.kind === 'bot',
+    ...(seat.token ? { token: seat.token } : {}),
+    ...(seat.color ? { color: seat.color } : {}),
   }))
   const step = createGame({
     modeId: classicMode.id,

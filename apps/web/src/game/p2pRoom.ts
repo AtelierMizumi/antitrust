@@ -24,6 +24,12 @@ import {
   WebRtcStarPeer,
 } from '@antitrust/net'
 import { recordDiceRoll, rollWarmupDice } from './lobbyLounge'
+import {
+  isValidHexColor,
+  isValidTokenId,
+  pickNextUnusedAppearance,
+  type TokenAppearance,
+} from './tokens'
 import type { Seat as LocalSeat } from './types'
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -78,31 +84,72 @@ export function buildEdgeWsUrl(origin: string, code: string, edgeBase?: string):
 export function buildOnlineMatchSeats(
   presence: readonly NetSeat[],
   botConfigSeats: readonly LocalSeat[],
+  appearanceMap?: ReadonlyMap<string, TokenAppearance>,
 ): NetSeat[] {
   const humans = [...presence]
     .filter((s) => !s.isBot && s.peerId !== null)
     .sort((a, b) => Number(b.isHost) - Number(a.isHost))
   const bots = botConfigSeats.filter((s) => s.kind === 'bot')
+  const usedTokens = new Set<string>()
+  const usedColors = new Set<string>()
+
+  // Reserve explicit picks first so auto-assigned seats never collide with them.
+  for (const h of humans) {
+    const custom = h.peerId ? appearanceMap?.get(h.peerId) : undefined
+    if (custom && isValidTokenId(custom.token) && isValidHexColor(custom.color)) {
+      usedTokens.add(custom.token)
+      usedColors.add(custom.color.toUpperCase())
+    }
+  }
+  for (const b of bots) {
+    if (b.token && isValidTokenId(b.token)) usedTokens.add(b.token)
+    if (b.color && isValidHexColor(b.color)) usedColors.add(b.color.toUpperCase())
+  }
+
   const combined: NetSeat[] = []
 
   for (const h of humans) {
     if (combined.length >= MAX_SEATS) break
+    const custom = h.peerId ? appearanceMap?.get(h.peerId) : undefined
+    const validCustom =
+      custom && isValidTokenId(custom.token) && isValidHexColor(custom.color) ? custom : undefined
+    const auto = !validCustom
+      ? pickNextUnusedAppearance(usedTokens, usedColors, combined.length)
+      : undefined
+    const token = validCustom ? validCustom.token : (auto?.token ?? 'pawn')
+    const color = validCustom ? validCustom.color : (auto?.color ?? '#334155')
+    usedTokens.add(token)
+    usedColors.add(color.toUpperCase())
     combined.push({
       peerId: h.peerId,
       name: h.name,
       isHost: h.isHost,
       isBot: false,
       playerId: combined.length,
+      token,
+      color,
     })
   }
   for (const b of bots) {
     if (combined.length >= MAX_SEATS) break
+    const validToken = b.token && isValidTokenId(b.token) ? b.token : undefined
+    const validColor = b.color && isValidHexColor(b.color) ? b.color : undefined
+    const auto =
+      !validToken || !validColor
+        ? pickNextUnusedAppearance(usedTokens, usedColors, combined.length)
+        : undefined
+    const token = validToken ?? auto?.token ?? 'pawn'
+    const color = validColor ?? auto?.color ?? '#334155'
+    usedTokens.add(token)
+    usedColors.add(color.toUpperCase())
     combined.push({
       peerId: null,
       name: b.name.trim() || `Bot ${combined.length}`,
       isHost: false,
       isBot: true,
       playerId: combined.length,
+      token,
+      color,
     })
   }
   return combined
@@ -221,6 +268,7 @@ export class P2pRoomClient {
   private botConfigSeats: LocalSeat[] = []
   private lobbySeats: NetSeat[] = []
   private readyPeers = new Set<string>()
+  private seatAppearance = new Map<string, TokenAppearance>()
   private warmupScores: WarmupScore[] = []
   private lobbyRateMap = new Map<string, number[]>()
   private signaling: SignalingClient | null = null
@@ -340,7 +388,11 @@ export class P2pRoomClient {
 
   private syncLobbyRoster(): void {
     if (!this.isHost) return
-    const merged = buildOnlineMatchSeats(this.presenceSeats, this.botConfigSeats)
+    const merged = buildOnlineMatchSeats(
+      this.presenceSeats,
+      this.botConfigSeats,
+      this.seatAppearance,
+    )
     this.lobbySeats = merged
     if (this.hostSession) {
       this.hostSession.updateSeats(merged)
@@ -427,6 +479,12 @@ export class P2pRoomClient {
       }
       this.rtcHost?.broadcast(makeMessage('lobby:activity', stamped))
       this.callbacks.onLobbyActivity?.(stamped)
+      return
+    }
+    if (payload.kind === 'customize') {
+      if (!isValidTokenId(payload.token) || !isValidHexColor(payload.color)) return
+      this.seatAppearance.set(actorPeerId, { token: payload.token, color: payload.color })
+      this.syncLobbyRoster()
     }
   }
 
@@ -729,6 +787,9 @@ export class P2pRoomClient {
           for (const id of [...this.readyPeers]) {
             if (!present.has(id)) this.readyPeers.delete(id)
           }
+          for (const id of [...this.seatAppearance.keys()]) {
+            if (!present.has(id)) this.seatAppearance.delete(id)
+          }
           for (const connected of this.rtcHost?.getConnectedPeerIds() ?? []) {
             if (!present.has(connected)) {
               this.rtcHost?.removePeer(connected)
@@ -798,6 +859,7 @@ export class P2pRoomClient {
     this.errorMessage = null
     this.presenceSeats = []
     this.lobbySeats = []
+    this.seatAppearance.clear()
     this.resetLobbyLounge()
     this.hostSession = null
     this.peerSession = null
@@ -830,6 +892,7 @@ export class P2pRoomClient {
     this.errorMessage = null
     this.presenceSeats = []
     this.lobbySeats = []
+    this.seatAppearance.clear()
     this.resetLobbyLounge()
     this.hostSession = null
     this.peerSession = null
@@ -845,7 +908,7 @@ export class P2pRoomClient {
 
   startMatch(botSeats: LocalSeat[], settings: Settings, seed: number): Game | null {
     if (!this.isHost || !this.rtcHost) return null
-    const matchSeats = buildOnlineMatchSeats(this.presenceSeats, botSeats)
+    const matchSeats = buildOnlineMatchSeats(this.presenceSeats, botSeats, this.seatAppearance)
     if (matchSeats.length < 2) return null
 
     const step = createGame({
@@ -857,6 +920,8 @@ export class P2pRoomClient {
         id,
         name: s.name,
         isBot: s.isBot,
+        ...(s.token ? { token: s.token } : {}),
+        ...(s.color ? { color: s.color } : {}),
       })),
       seed,
     })
@@ -996,6 +1061,24 @@ export class P2pRoomClient {
     }
   }
 
+  setLobbyAppearance(token: string, color: string): void {
+    if (!isValidTokenId(token) || !isValidHexColor(color)) return
+    const payload: LobbyActivityPayload = {
+      kind: 'customize',
+      fromPeerId: this.peerId || null,
+      token,
+      color,
+      ts: Date.now(),
+    }
+    if (this.isHost) {
+      if (!this.hostSession) {
+        this.applyHostLobbyActivity(this.peerId, this.displayName || 'Host', payload)
+      }
+    } else if (this.peerSession) {
+      this.peerSession.sendLobbyActivity(payload)
+    }
+  }
+
   kickPeer(peerId: string): void {
     if (!this.isHost) return
     this.signaling?.kickPeer(peerId)
@@ -1034,6 +1117,7 @@ export class P2pRoomClient {
     this.roomCode = ''
     this.presenceSeats = []
     this.lobbySeats = []
+    this.seatAppearance.clear()
     this.resetLobbyLounge()
     this.hostPeerId = null
     this.status = 'idle'

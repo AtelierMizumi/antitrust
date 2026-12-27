@@ -21,6 +21,9 @@ export type PlayerIdSchema = z.infer<typeof PlayerIdSchema>
 /** Peer identifiers are client-generated and validated by the edge room. */
 export const PeerIdSchema = z.string().regex(/^[A-Za-z0-9_-]{4,64}$/)
 
+export const TokenIdSchema = z.string().min(1).max(32)
+export const HexColorSchema = z.string().regex(/^#[0-9A-Fa-f]{6}$/)
+
 export const CreditorSchema = z.union([PlayerIdSchema, z.literal('bank')])
 
 /**
@@ -35,6 +38,8 @@ export const SeatSchema = z.object({
   isHost: z.boolean(),
   isBot: z.boolean(),
   playerId: PlayerIdSchema.nullable(),
+  token: TokenIdSchema.optional(),
+  color: HexColorSchema.optional(),
 })
 export type Seat = z.infer<typeof SeatSchema>
 
@@ -512,6 +517,13 @@ export const LobbyActivityPayloadSchema = z.discriminatedUnion('kind', [
     kind: z.literal('sync'),
     readyPeers: z.array(PeerIdSchema),
     diceScores: z.array(WarmupScoreSchema),
+    ts: z.number(),
+  }),
+  z.object({
+    kind: z.literal('customize'),
+    fromPeerId: PeerIdSchema.nullable(),
+    token: TokenIdSchema,
+    color: HexColorSchema,
     ts: z.number(),
   }),
 ])

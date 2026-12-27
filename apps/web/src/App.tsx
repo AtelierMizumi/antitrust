@@ -74,10 +74,10 @@ function syncRoomQuery(code: string | null): void {
 }
 
 const DEFAULT_SEATS: Seat[] = [
-  { kind: 'human', name: 'Bạn', difficulty: 'normal' },
-  { kind: 'bot', name: 'Bot 1', difficulty: 'normal' },
-  { kind: 'bot', name: 'Bot 2', difficulty: 'normal' },
-  { kind: 'bot', name: 'Bot 3', difficulty: 'normal' },
+  { kind: 'human', name: 'Bạn', difficulty: 'normal', token: 'crown', color: '#DC2626' },
+  { kind: 'bot', name: 'Bot 1', difficulty: 'normal', token: 'rocket', color: '#2563EB' },
+  { kind: 'bot', name: 'Bot 2', difficulty: 'normal', token: 'lantern', color: '#D97706' },
+  { kind: 'bot', name: 'Bot 3', difficulty: 'normal', token: 'ship', color: '#15803D' },
 ]
 
 export function App() {
@@ -701,6 +701,10 @@ export function App() {
     scheduleLocalBotsRoll(2, 160)
   }, [scheduleLocalBotsRoll])
 
+  const handleSelectMyAppearance = useCallback((token: string, color: string) => {
+    p2pRef.current?.setLobbyAppearance(token, color)
+  }, [])
+
   const handleQuickEmoteAll = useCallback(
     (emote: LobbyEmoteKind) => {
       if (p2pRoomActiveRef.current && p2pRef.current) {
@@ -1172,6 +1176,7 @@ export function App() {
             onRollWarmupDice={handleRollWarmupDice}
             onBotRollWarmup={handleBotRollWarmup}
             onQuickEmoteAll={handleQuickEmoteAll}
+            onSelectMyAppearance={handleSelectMyAppearance}
             onSeatsChange={setSeats}
             onSettingsChange={setSettings}
             modeId={modeId}

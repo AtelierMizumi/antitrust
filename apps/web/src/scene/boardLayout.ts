@@ -192,7 +192,32 @@ export function buildBoardLayout(tileCount: number): BoardLayout {
 export function tokenWorldOffset(
   stackIndex: number,
   tile: TileTransform,
+  totalOnTile?: number,
 ): { dx: number; dz: number } {
+  const maxX = Math.max(0, tile.width / 2 - 0.19)
+  const maxZ = Math.max(0, tile.depth / 2 - 0.19)
+
+  // Center small groups cleanly so solo pawns sit dead-center and 4 pawns form a roomy 2×2 cluster.
+  if (totalOnTile !== undefined && totalOnTile <= 4) {
+    if (totalOnTile <= 1) return { dx: 0, dz: 0 }
+    const spreadX = Math.min(maxX, tile.corner ? 0.34 : tile.width * 0.28)
+    const spreadZ = Math.min(maxZ, tile.corner ? 0.34 : tile.depth * 0.24)
+    if (totalOnTile === 2) {
+      return { dx: stackIndex === 0 ? -spreadX : spreadX, dz: 0 }
+    }
+    const slots: Array<[number, number]> = [
+      [-spreadX, -spreadZ],
+      [spreadX, -spreadZ],
+      [-spreadX, spreadZ],
+      [spreadX, spreadZ],
+    ]
+    const pair = slots[stackIndex % 4] ?? [0, 0]
+    return {
+      dx: Math.max(-maxX, Math.min(maxX, pair[0])),
+      dz: Math.max(-maxZ, Math.min(maxZ, pair[1])),
+    }
+  }
+
   const cols = tile.width >= tile.depth ? 5 : 3
   const rows = tile.width >= tile.depth ? 3 : 5
   const clamped = Math.max(0, stackIndex % (cols * rows * 2))
@@ -208,8 +233,6 @@ export function tokenWorldOffset(
   const rawX = (col - (cols - 1) / 2) * stepX + layer * 0.08
   const rawZ = (row - (rows - 1) / 2) * stepZ + layer * 0.08
 
-  const maxX = Math.max(0, tile.width / 2 - 0.14)
-  const maxZ = Math.max(0, tile.depth / 2 - 0.14)
   return {
     dx: Math.max(-maxX, Math.min(maxX, rawX)),
     dz: Math.max(-maxZ, Math.min(maxZ, rawZ)),

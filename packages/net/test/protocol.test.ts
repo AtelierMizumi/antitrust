@@ -40,6 +40,20 @@ describe('protocol envelopes', () => {
       makeMessage('room:kick', { peerId: 'peer_guest_2' }),
       makeMessage('room:joined', { peerId: 'peer_guest_2', isHost: false }),
       makeMessage('roster', { seats }),
+      makeMessage('roster', {
+        seats: [
+          {
+            peerId: 'peer_host_1',
+            name: 'Host',
+            isHost: true,
+            isBot: false,
+            playerId: 0,
+            token: 'rocket',
+            color: '#2563EB',
+          },
+          { peerId: 'peer_guest_2', name: 'Guest', isHost: false, isBot: false, playerId: 1 },
+        ],
+      }),
       makeMessage('signal', { to: 'peer_guest_2', data: sdpOfferSignal('v=0\r\n') }),
       makeMessage('signal', { from: 'peer_guest_2', data: sdpAnswerSignal('v=0\r\n') }),
       makeMessage('signal', {
@@ -200,6 +214,13 @@ describe('protocol envelopes', () => {
         ],
         ts: 12403,
       }),
+      makeMessage('lobby:activity', {
+        kind: 'customize',
+        fromPeerId: 'peer_guest_2',
+        token: 'lantern',
+        color: '#D97706',
+        ts: 12404,
+      }),
       makeMessage('ping', { ts: 10 }),
       makeMessage('pong', { ts: 10 }),
       makeMessage('error', { code: 'bad_cmd', message: 'nope', fatal: false }),
@@ -268,5 +289,44 @@ describe('protocol envelopes', () => {
       },
     })
     expect(dieSeven.ok).toBe(false)
+
+    const badColorWord = safeParseMessage({
+      v: PROTOCOL_VERSION,
+      type: 'lobby:activity',
+      payload: {
+        kind: 'customize',
+        fromPeerId: 'peer_guest_2',
+        token: 'lantern',
+        color: 'red',
+        ts: 1,
+      },
+    })
+    expect(badColorWord.ok).toBe(false)
+
+    const badColorShort = safeParseMessage({
+      v: PROTOCOL_VERSION,
+      type: 'lobby:activity',
+      payload: {
+        kind: 'customize',
+        fromPeerId: 'peer_guest_2',
+        token: 'lantern',
+        color: '#123',
+        ts: 1,
+      },
+    })
+    expect(badColorShort.ok).toBe(false)
+
+    const emptyToken = safeParseMessage({
+      v: PROTOCOL_VERSION,
+      type: 'lobby:activity',
+      payload: {
+        kind: 'customize',
+        fromPeerId: 'peer_guest_2',
+        token: '',
+        color: '#D97706',
+        ts: 1,
+      },
+    })
+    expect(emptyToken.ok).toBe(false)
   })
 })
