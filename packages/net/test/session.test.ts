@@ -486,4 +486,45 @@ describe('HostSession and PeerSession', () => {
     expect(host.game.state.players[1]?.cash).toBe(startGuestCash - 200)
     expect(peer.game ? hashState(peer.game.state) : '').toBe(hashState(host.game.state))
   })
+
+  it('sends and receives lobby:activity messages through PeerSession', () => {
+    const sent: Message[] = []
+    const received: unknown[] = []
+    const peer = new PeerSession({
+      send(message) {
+        sent.push(message)
+      },
+      onLobbyActivity(payload) {
+        received.push(payload)
+      },
+    })
+
+    const readyPayload = {
+      kind: 'ready' as const,
+      fromPeerId: 'peer_guest_2',
+      fromName: 'Guest',
+      ready: true,
+      ts: 5000,
+    }
+    peer.sendLobbyActivity(readyPayload)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toEqual(makeMessage('lobby:activity', readyPayload))
+
+    const rollMsg = makeMessage('lobby:activity', {
+      kind: 'diceRoll',
+      fromPeerId: 'peer_host_1',
+      fromName: 'Host',
+      dice: [6, 6],
+      ts: 5005,
+    })
+    peer.handleMessage(rollMsg)
+    expect(received).toHaveLength(1)
+    expect(received[0]).toEqual({
+      kind: 'diceRoll',
+      fromPeerId: 'peer_host_1',
+      fromName: 'Host',
+      dice: [6, 6],
+      ts: 5005,
+    })
+  })
 })

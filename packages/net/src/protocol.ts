@@ -468,6 +468,57 @@ export const ReactionKindSchema = z.enum([
 ])
 export type NetReactionKind = z.infer<typeof ReactionKindSchema>
 
+export const LobbyEmoteKindSchema = z.enum(['cheers', 'poke', 'wave', 'applause'])
+export type LobbyEmoteKind = z.infer<typeof LobbyEmoteKindSchema>
+
+export const DieValueSchema = z.number().int().min(1).max(6)
+
+export const WarmupScoreSchema = z.object({
+  actorKey: z.string().min(1).max(80),
+  name: z.string().min(1).max(80),
+  bestTotal: z.number().int().min(2).max(12),
+  lastDice: z.tuple([DieValueSchema, DieValueSchema]),
+  rolls: z.number().int().min(1),
+  doublesCount: z.number().int().min(0),
+  streak: z.number().int().min(0),
+})
+export type WarmupScore = z.infer<typeof WarmupScoreSchema>
+
+export const LobbyActivityPayloadSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('ready'),
+    fromPeerId: PeerIdSchema.nullable(),
+    fromName: z.string().min(1).max(80),
+    ready: z.boolean(),
+    ts: z.number(),
+  }),
+  z.object({
+    kind: z.literal('interact'),
+    fromPeerId: PeerIdSchema.nullable(),
+    fromName: z.string().min(1).max(80),
+    targetKey: z.string().min(1).max(80),
+    targetName: z.string().min(1).max(80),
+    emote: LobbyEmoteKindSchema,
+    ts: z.number(),
+  }),
+  z.object({
+    kind: z.literal('diceRoll'),
+    fromPeerId: PeerIdSchema.nullable(),
+    fromName: z.string().min(1).max(80),
+    dice: z.tuple([DieValueSchema, DieValueSchema]),
+    ts: z.number(),
+  }),
+  z.object({
+    kind: z.literal('sync'),
+    readyPeers: z.array(PeerIdSchema),
+    diceScores: z.array(WarmupScoreSchema),
+    ts: z.number(),
+  }),
+])
+export type LobbyActivityPayload = z.infer<typeof LobbyActivityPayloadSchema>
+
+const LobbyActivitySchema = envelope('lobby:activity', LobbyActivityPayloadSchema)
+
 const ReactionSchema = envelope(
   'reaction',
   z.object({
@@ -555,6 +606,7 @@ export const MessageSchema = z.discriminatedUnion('type', [
   HashCheckSchema,
   HashReportSchema,
   HostMigrationSchema,
+  LobbyActivitySchema,
   PingSchema,
   PongSchema,
   ErrorSchema,

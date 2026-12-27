@@ -1,6 +1,7 @@
 import type { Card, Settings } from '@antitrust/content'
 import { classicMode } from '@antitrust/content'
 import type { Command, Game, GameEvent, PlayerId, TileIndex } from '@antitrust/engine'
+import type { LobbyActivityPayload, LobbyEmoteKind, WarmupScore } from '@antitrust/net'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActionBar } from './components/ActionBar'
 import type { MoveAnimation } from './components/Board'
@@ -10,6 +11,7 @@ import { DeedPopover } from './components/DeedPopover'
 import { EnvironmentScene } from './components/EnvironmentScene'
 import { HistoryDrawer } from './components/HistoryDrawer'
 import { Lobby, type LobbyMode } from './components/Lobby'
+import type { SeatEmoteBurst, WarmupRollSnapshot } from './components/LobbyLounge'
 import { AuctionModal, DebtModal, GameOverModal, ManageModal } from './components/Modals'
 import { SceneSwitcher } from './components/SceneSwitcher'
 import { UiIcon, type UiIconName } from './components/SvgIcons'
@@ -20,6 +22,12 @@ import { type CashDelta, extractCashDeltas } from './game/cashDeltas'
 import { nextActor, openAuction, openTrade, pendingFor } from './game/deriveMoves'
 import { type EnvironmentId, loadSavedEnvironment, saveEnvironment } from './game/environments'
 import { type LogEntry, renderEvent } from './game/eventText'
+import {
+  pickBotChatReply,
+  pickBotInteractReply,
+  recordDiceRoll,
+  rollWarmupDice,
+} from './game/lobbyLounge'
 import { applyCommand, botMove, movesFor, startLocalGame } from './game/localGame'
 import {
   buildInviteUrl,
@@ -95,6 +103,10 @@ export function App() {
   const [chatMessages, setChatMessages] = useState<ChatEntry[]>([])
   const [chatUnread, setChatUnread] = useState(0)
   const [chatOpen, setChatOpen] = useState(false)
+  const [readyPeers, setReadyPeers] = useState<Set<string>>(() => new Set())
+  const [warmupScores, setWarmupScores] = useState<WarmupScore[]>([])
+  const [lastWarmupRoll, setLastWarmupRoll] = useState<WarmupRollSnapshot | null>(null)
+  const [seatBursts, setSeatBursts] = useState<Record<string, SeatEmoteBurst>>({})
   const [copiedCode, setCopiedCode] = useState(false)
   const [p2pSnap, setP2pSnap] = useState<P2pRoomSnapshot | null>(null)
   const [diceKey, setDiceKey] = useState(0)
@@ -112,13 +124,20 @@ export function App() {
   const chatSeq = useRef(0)
   const reactionSeq = useRef(0)
   const cashDeltaSeq = useRef(0)
+  const warmupSeq = useRef(0)
+  const burstSeq = useRef(0)
   const moveSeq = useRef(0)
   const rollSeq = useRef(0)
   const pendingRollPower = useRef(0.6)
   const reactionTimers = useRef<number[]>([])
+  const loungeTimers = useRef<number[]>([])
   const ambienceRef = useRef<AmbienceController | null>(null)
   const p2pRef = useRef<P2pRoomClient | null>(null)
   const chatOpenRef = useRef(chatOpen)
+  const gameActiveRef = useRef(false)
+  const langRef = useRef<Lang>(lang)
+  const mutedRef = useRef(muted)
+  const warmupScoresRef = useRef<WarmupScore[]>(warmupScores)
   const myPlayerIdRef = useRef<PlayerId | null>(null)
   const lobbyModeRef = useRef<LobbyMode>(lobbyMode)
   const p2pRoomActiveRef = useRef(false)
@@ -127,6 +146,10 @@ export function App() {
   )
 
   chatOpenRef.current = chatOpen
+  gameActiveRef.current = game !== null
+  langRef.current = lang
+  mutedRef.current = muted
+  warmupScoresRef.current = warmupScores
   lobbyModeRef.current = lobbyMode
   myPlayerIdRef.current = p2pSnap?.myPlayerId ?? null
   p2pRoomActiveRef.current = Boolean(
@@ -165,10 +188,143 @@ export function App() {
     ambienceRef.current.sync(ambienceOn, muted, environment)
   }, [ambienceOn, muted, environment])
 
+  const clearLoungeState = useCallback(() => {
+    for (const id of loungeTimers.current) window.clearTimeout(id)
+    loungeTimers.current = []
+    setReadyPeers(new Set())
+    setWarmupScores([])
+    setLastWarmupRoll(null)
+    setSeatBursts({})
+    warmupScoresRef.current = []
+  }, [])
+
+  const appendChatMessage = useCallback((from: string, text: string, ts: number = Date.now()) => {
+    chatSeq.current += 1
+    setChatMessages((prev) =>
+      [
+        ...prev,
+        {
+          id: `c-${chatSeq.current}`,
+          from,
+          text,
+          ts,
+        },
+      ].slice(-120),
+    )
+    if (gameActiveRef.current && !chatOpenRef.current) {
+      setChatUnread((n) => n + 1)
+    }
+  }, [])
+
+  const triggerSeatBurst = useCallback(
+    (targetKey: string, fromName: string, emote: LobbyEmoteKind) => {
+      burstSeq.current += 1
+      const burstId = `b-${burstSeq.current}`
+      setSeatBursts((prev) => ({
+        ...prev,
+        [targetKey]: { id: burstId, fromName, emote },
+      }))
+      const timerId = window.setTimeout(() => {
+        setSeatBursts((prev) => {
+          if (prev[targetKey]?.id !== burstId) return prev
+          const next = { ...prev }
+          delete next[targetKey]
+          return next
+        })
+      }, 2600)
+      loungeTimers.current.push(timerId)
+    },
+    [],
+  )
+
+  const applyWarmupRoll = useCallback((actorKey: string, name: string, dice: [number, number]) => {
+    const rolled = recordDiceRoll(warmupScoresRef.current, actorKey, name, dice)
+    warmupScoresRef.current = rolled.scores
+    setWarmupScores(rolled.scores)
+    warmupSeq.current += 1
+    setLastWarmupRoll({
+      seq: warmupSeq.current,
+      actorKey,
+      name,
+      dice,
+      outcome: rolled.outcome,
+    })
+    playSound(
+      rolled.outcome.isBoxcars || rolled.outcome.isNewRecord ? 'win' : 'dice',
+      mutedRef.current,
+    )
+  }, [])
+
+  const handleLobbyActivity = useCallback(
+    (payload: LobbyActivityPayload) => {
+      const curLang = langRef.current
+      if (payload.kind === 'sync') {
+        setReadyPeers(new Set(payload.readyPeers))
+        warmupScoresRef.current = payload.diceScores
+        setWarmupScores(payload.diceScores)
+        return
+      }
+      if (payload.kind === 'ready') {
+        const peerId = payload.fromPeerId
+        if (!peerId) return
+        setReadyPeers((prev) => {
+          const next = new Set(prev)
+          if (payload.ready) next.add(peerId)
+          else next.delete(peerId)
+          return next
+        })
+        playSound('click', mutedRef.current)
+        return
+      }
+      if (payload.kind === 'interact') {
+        if (payload.targetKey === 'room') {
+          const label =
+            payload.emote === 'cheers'
+              ? t(curLang, 'emote.roomCheers', { from: payload.fromName })
+              : payload.emote === 'wave'
+                ? t(curLang, 'emote.roomWave', { from: payload.fromName })
+                : t(curLang, `emote.action_${payload.emote}` as 'emote.action_cheers', {
+                    from: payload.fromName,
+                    to: t(curLang, 'panel.players'),
+                  })
+          appendChatMessage(payload.fromName, label, payload.ts)
+          playSound(
+            payload.emote === 'cheers' || payload.emote === 'applause' ? 'cash' : 'click',
+            mutedRef.current,
+          )
+          if (payload.fromPeerId) {
+            triggerSeatBurst(payload.fromPeerId, payload.fromName, payload.emote)
+          }
+          return
+        }
+        triggerSeatBurst(payload.targetKey, payload.fromName, payload.emote)
+        playSound(
+          payload.emote === 'cheers' || payload.emote === 'applause' ? 'cash' : 'click',
+          mutedRef.current,
+        )
+        appendChatMessage(
+          payload.fromName,
+          t(curLang, `emote.action_${payload.emote}` as 'emote.action_cheers', {
+            from: payload.fromName,
+            to: payload.targetName,
+          }),
+          payload.ts,
+        )
+        return
+      }
+      if (payload.kind === 'diceRoll') {
+        applyWarmupRoll(payload.fromPeerId ?? payload.fromName, payload.fromName, payload.dice)
+      }
+    },
+    [appendChatMessage, applyWarmupRoll, triggerSeatBurst],
+  )
+
   useEffect(() => {
     return () => {
       for (const id of reactionTimers.current) window.clearTimeout(id)
       reactionTimers.current = []
+      for (const id of loungeTimers.current) window.clearTimeout(id)
+      loungeTimers.current = []
       ambienceRef.current?.dispose()
       ambienceRef.current = null
       p2pRef.current?.destroy()
@@ -314,6 +470,18 @@ export function App() {
     const client = new P2pRoomClient({
       onSnapshot: (snap) => {
         setP2pSnap(snap)
+        const present = new Set(
+          snap.seats.map((s) => s.peerId).filter((id): id is string => id !== null),
+        )
+        setReadyPeers((prev) => {
+          let changed = false
+          const next = new Set<string>()
+          for (const id of prev) {
+            if (present.has(id)) next.add(id)
+            else changed = true
+          }
+          return changed ? next : prev
+        })
       },
       onGameState: (nextGame) => {
         setGame((prev) => {
@@ -340,21 +508,7 @@ export function App() {
         }
       },
       onChat: (payload) => {
-        chatSeq.current += 1
-        setChatMessages((prev) =>
-          [
-            ...prev,
-            {
-              id: `c-${chatSeq.current}`,
-              from: payload.from ?? 'Player',
-              text: payload.text,
-              ts: payload.ts,
-            },
-          ].slice(-120),
-        )
-        if (!chatOpenRef.current) {
-          setChatUnread((n) => n + 1)
-        }
+        appendChatMessage(payload.from ?? 'Player', payload.text, payload.ts)
       },
       onReaction: (payload) => {
         if (payload.playerId === null) return
@@ -367,10 +521,13 @@ export function App() {
           },
         ])
       },
+      onLobbyActivity: (payload) => {
+        handleLobbyActivity(payload)
+      },
     })
     p2pRef.current = client
     return client
-  }, [resetMatchUiState, pushTimedReactions, lang])
+  }, [resetMatchUiState, pushTimedReactions, lang, appendChatMessage, handleLobbyActivity])
 
   // Sync host bot configuration whenever seats change in lobby
   useEffect(() => {
@@ -379,27 +536,32 @@ export function App() {
     }
   }, [lobbyMode, p2pSnap?.isHost, seats])
 
-  const handleModeChange = useCallback((nextMode: LobbyMode) => {
-    if (nextMode === 'local' && p2pRef.current) {
-      p2pRef.current.leaveRoom()
-      syncRoomQuery(null)
+  const handleModeChange = useCallback(
+    (nextMode: LobbyMode) => {
+      if (nextMode === 'local' && p2pRef.current) {
+        p2pRef.current.leaveRoom()
+        syncRoomQuery(null)
+      }
       setChatMessages([])
       setChatUnread(0)
-    }
-    setLobbyMode(nextMode)
-  }, [])
+      clearLoungeState()
+      setLobbyMode(nextMode)
+    },
+    [clearLoungeState],
+  )
 
   const handleCreateRoom = useCallback(
     (name: string) => {
       const client = ensureP2pClient()
       setChatMessages([])
       setChatUnread(0)
+      clearLoungeState()
       client.setBotConfig(seats)
       void client.createRoom(name).then((code) => {
         syncRoomQuery(code)
       })
     },
-    [ensureP2pClient, seats],
+    [ensureP2pClient, seats, clearLoungeState],
   )
 
   const handleJoinRoom = useCallback(
@@ -407,11 +569,12 @@ export function App() {
       const client = ensureP2pClient()
       setChatMessages([])
       setChatUnread(0)
+      clearLoungeState()
       void client.joinRoom(name, code).then((ok) => {
         if (ok) syncRoomQuery(code)
       })
     },
-    [ensureP2pClient],
+    [ensureP2pClient, clearLoungeState],
   )
 
   const handleLeaveRoom = useCallback(() => {
@@ -421,16 +584,154 @@ export function App() {
     setChatMessages([])
     setChatUnread(0)
     setChatOpen(false)
+    clearLoungeState()
     resetMatchUiState()
-  }, [resetMatchUiState])
+  }, [resetMatchUiState, clearLoungeState])
 
   const handleKickPeer = useCallback((peerId: string) => {
     p2pRef.current?.kickPeer(peerId)
   }, [])
 
-  const handleSendChat = useCallback((text: string) => {
-    p2pRef.current?.sendChat(text)
-  }, [])
+  const scheduleLocalBotChatReply = useCallback(
+    (userText: string) => {
+      const bots = seats.filter((s) => s.kind === 'bot')
+      if (bots.length === 0) return
+      const chosen = bots[Math.floor(Math.random() * bots.length)]
+      if (!chosen) return
+      const delay = 700 + Math.floor(Math.random() * 280)
+      const timerId = window.setTimeout(() => {
+        if (gameActiveRef.current) return
+        appendChatMessage(chosen.name, pickBotChatReply(langRef.current, userText))
+        playSound('click', mutedRef.current)
+      }, delay)
+      loungeTimers.current.push(timerId)
+    },
+    [seats, appendChatMessage],
+  )
+
+  const scheduleLocalBotsRoll = useCallback(
+    (maxBots = 2, baseDelay = 900) => {
+      const botEntries = seats
+        .map((seat, idx) => ({ seat, idx }))
+        .filter((e) => e.seat.kind === 'bot')
+      if (botEntries.length === 0) return
+      const shuffled = [...botEntries].sort(() => Math.random() - 0.5)
+      const picked = shuffled.slice(0, Math.min(maxBots, shuffled.length))
+      picked.forEach((entry, i) => {
+        const delay = baseDelay + i * 420 + Math.floor(Math.random() * 200)
+        const timerId = window.setTimeout(() => {
+          if (gameActiveRef.current) return
+          applyWarmupRoll(`local-${entry.idx}`, entry.seat.name, rollWarmupDice())
+        }, delay)
+        loungeTimers.current.push(timerId)
+      })
+    },
+    [seats, applyWarmupRoll],
+  )
+
+  const handleSendChat = useCallback(
+    (text: string) => {
+      if (p2pRoomActiveRef.current && p2pRef.current) {
+        p2pRef.current.sendChat(text)
+        return
+      }
+      const clean = text.trim()
+      if (!clean) return
+      const myName = seats[0]?.name.trim() || t(langRef.current, 'lobby.namePlaceholder')
+      appendChatMessage(myName, clean)
+      playSound('click', mutedRef.current)
+      scheduleLocalBotChatReply(clean)
+    },
+    [seats, appendChatMessage, scheduleLocalBotChatReply],
+  )
+
+  const handleToggleReady = useCallback(() => {
+    if (!p2pRoomActiveRef.current || !p2pRef.current || !p2pSnap?.peerId) return
+    const currentlyReady = readyPeers.has(p2pSnap.peerId)
+    p2pRef.current.setLobbyReady(!currentlyReady)
+  }, [p2pSnap?.peerId, readyPeers])
+
+  const handleInteractSeat = useCallback(
+    (targetKey: string, targetName: string, emote: LobbyEmoteKind) => {
+      if (p2pRoomActiveRef.current && p2pRef.current) {
+        p2pRef.current.sendLobbyInteract(targetKey, targetName, emote)
+        return
+      }
+      const myName = seats[0]?.name.trim() || t(langRef.current, 'lobby.namePlaceholder')
+      triggerSeatBurst(targetKey, myName, emote)
+      playSound(emote === 'cheers' || emote === 'applause' ? 'cash' : 'click', mutedRef.current)
+      appendChatMessage(
+        myName,
+        t(langRef.current, `emote.action_${emote}` as 'emote.action_cheers', {
+          from: myName,
+          to: targetName,
+        }),
+      )
+      const match = /^local-(\d+)$/.exec(targetKey)
+      const targetIdx = match ? Number.parseInt(match[1] ?? '-1', 10) : -1
+      const targetSeat = targetIdx >= 0 ? seats[targetIdx] : undefined
+      if (targetSeat?.kind === 'bot') {
+        const timerId = window.setTimeout(() => {
+          if (gameActiveRef.current) return
+          const reply = pickBotInteractReply(langRef.current, emote)
+          triggerSeatBurst('local-0', targetSeat.name, reply.emote)
+          appendChatMessage(targetSeat.name, reply.text)
+          playSound(
+            reply.emote === 'cheers' || reply.emote === 'applause' ? 'cash' : 'click',
+            mutedRef.current,
+          )
+        }, 850)
+        loungeTimers.current.push(timerId)
+      }
+    },
+    [seats, triggerSeatBurst, appendChatMessage],
+  )
+
+  const handleRollWarmupDice = useCallback(() => {
+    if (p2pRoomActiveRef.current && p2pRef.current) {
+      p2pRef.current.rollLobbyDice()
+      return
+    }
+    const myName = seats[0]?.name.trim() || t(langRef.current, 'lobby.namePlaceholder')
+    applyWarmupRoll('local-0', myName, rollWarmupDice())
+    scheduleLocalBotsRoll(Math.random() < 0.5 ? 1 : 2, 920)
+  }, [seats, applyWarmupRoll, scheduleLocalBotsRoll])
+
+  const handleBotRollWarmup = useCallback(() => {
+    scheduleLocalBotsRoll(2, 160)
+  }, [scheduleLocalBotsRoll])
+
+  const handleQuickEmoteAll = useCallback(
+    (emote: LobbyEmoteKind) => {
+      if (p2pRoomActiveRef.current && p2pRef.current) {
+        p2pRef.current.sendLobbyInteract('room', t(langRef.current, 'panel.players'), emote)
+        return
+      }
+      const myName = seats[0]?.name.trim() || t(langRef.current, 'lobby.namePlaceholder')
+      const curLang = langRef.current
+      const msg =
+        emote === 'cheers'
+          ? t(curLang, 'emote.roomCheers', { from: myName })
+          : emote === 'wave'
+            ? t(curLang, 'emote.roomWave', { from: myName })
+            : t(curLang, `emote.action_${emote}` as 'emote.action_cheers', {
+                from: myName,
+                to: t(curLang, 'panel.players'),
+              })
+      appendChatMessage(myName, msg)
+      playSound(emote === 'cheers' || emote === 'applause' ? 'cash' : 'click', mutedRef.current)
+      seats.forEach((s, idx) => {
+        if (idx === 0 || s.kind !== 'bot') return
+        const timerId = window.setTimeout(() => {
+          if (gameActiveRef.current) return
+          triggerSeatBurst(`local-${idx}`, myName, emote)
+        }, idx * 140)
+        loungeTimers.current.push(timerId)
+      })
+      scheduleLocalBotChatReply(emote === 'cheers' ? 'cheers' : 'hello')
+    },
+    [seats, appendChatMessage, triggerSeatBurst, scheduleLocalBotChatReply],
+  )
 
   const handleSendReaction = useCallback((kind: ReactionKind) => {
     p2pRef.current?.sendReaction(kind)
@@ -475,6 +776,7 @@ export function App() {
 
   const startGame = useCallback(() => {
     const seed = Math.floor(Math.random() * 0x7fffffff)
+    clearLoungeState()
     resetMatchUiState()
     if (lobbyMode === 'online' && p2pSnap?.isHost && p2pRef.current) {
       p2pRef.current.startMatch(seats, settings, seed)
@@ -482,15 +784,16 @@ export function App() {
     }
     const { game: created } = startLocalGame(seats, settings, seed)
     setGame(created)
-  }, [lobbyMode, p2pSnap?.isHost, seats, settings, resetMatchUiState])
+  }, [lobbyMode, p2pSnap?.isHost, seats, settings, resetMatchUiState, clearLoungeState])
 
   const handleBackToLobby = useCallback(() => {
     if (p2pRoomActiveRef.current && p2pRef.current) {
       p2pRef.current.returnToLobby()
     }
     setGame(null)
+    clearLoungeState()
     resetMatchUiState()
-  }, [resetMatchUiState])
+  }, [resetMatchUiState, clearLoungeState])
 
   // Drive bot turns automatically (only locally or on the P2P host).
   useEffect(() => {
@@ -857,6 +1160,18 @@ export function App() {
             onKickPeer={handleKickPeer}
             onOpenChat={handleOpenChat}
             chatUnread={chatUnread}
+            chatMessages={chatMessages}
+            readyPeers={readyPeers}
+            myReady={Boolean(p2pSnap?.peerId && readyPeers.has(p2pSnap.peerId))}
+            warmupScores={warmupScores}
+            lastWarmupRoll={lastWarmupRoll}
+            seatBursts={seatBursts}
+            onToggleReady={handleToggleReady}
+            onSendLobbyChat={handleSendChat}
+            onInteractSeat={handleInteractSeat}
+            onRollWarmupDice={handleRollWarmupDice}
+            onBotRollWarmup={handleBotRollWarmup}
+            onQuickEmoteAll={handleQuickEmoteAll}
             onSeatsChange={setSeats}
             onSettingsChange={setSettings}
             modeId={modeId}

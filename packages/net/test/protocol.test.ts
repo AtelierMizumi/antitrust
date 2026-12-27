@@ -161,6 +161,45 @@ describe('protocol envelopes', () => {
         command: { type: 'acceptTrade', player: 1, tradeId: 5 },
       }),
       makeMessage('hostMigration', { newHostPeerId: 'peer_guest_2' }),
+      makeMessage('lobby:activity', {
+        kind: 'ready',
+        fromPeerId: 'peer_guest_2',
+        fromName: 'Guest',
+        ready: true,
+        ts: 12400,
+      }),
+      makeMessage('lobby:activity', {
+        kind: 'interact',
+        fromPeerId: 'peer_host_1',
+        fromName: 'Host',
+        targetKey: 'peer_guest_2',
+        targetName: 'Guest',
+        emote: 'cheers',
+        ts: 12401,
+      }),
+      makeMessage('lobby:activity', {
+        kind: 'diceRoll',
+        fromPeerId: 'peer_guest_2',
+        fromName: 'Guest',
+        dice: [3, 6],
+        ts: 12402,
+      }),
+      makeMessage('lobby:activity', {
+        kind: 'sync',
+        readyPeers: ['peer_guest_2'],
+        diceScores: [
+          {
+            actorKey: 'peer_guest_2',
+            name: 'Guest',
+            bestTotal: 9,
+            lastDice: [3, 6],
+            rolls: 2,
+            doublesCount: 1,
+            streak: 1,
+          },
+        ],
+        ts: 12403,
+      }),
       makeMessage('ping', { ts: 10 }),
       makeMessage('pong', { ts: 10 }),
       makeMessage('error', { code: 'bad_cmd', message: 'nope', fatal: false }),
@@ -188,5 +227,46 @@ describe('protocol envelopes', () => {
     if (!bad.ok) {
       expect(bad.error).toBeInstanceOf(ProtocolError)
     }
+
+    const badEmote = safeParseMessage({
+      v: PROTOCOL_VERSION,
+      type: 'lobby:activity',
+      payload: {
+        kind: 'interact',
+        fromPeerId: 'peer_host_1',
+        fromName: 'Host',
+        targetKey: 'peer_guest_2',
+        targetName: 'Guest',
+        emote: 'slap',
+        ts: 1,
+      },
+    })
+    expect(badEmote.ok).toBe(false)
+
+    const dieZero = safeParseMessage({
+      v: PROTOCOL_VERSION,
+      type: 'lobby:activity',
+      payload: {
+        kind: 'diceRoll',
+        fromPeerId: 'peer_guest_2',
+        fromName: 'Guest',
+        dice: [0, 4],
+        ts: 1,
+      },
+    })
+    expect(dieZero.ok).toBe(false)
+
+    const dieSeven = safeParseMessage({
+      v: PROTOCOL_VERSION,
+      type: 'lobby:activity',
+      payload: {
+        kind: 'diceRoll',
+        fromPeerId: 'peer_guest_2',
+        fromName: 'Guest',
+        dice: [2, 7],
+        ts: 1,
+      },
+    })
+    expect(dieSeven.ok).toBe(false)
   })
 })

@@ -458,6 +458,25 @@
   animation: cash-float 1.75s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes seat-nudge {
+  0%,
+  100% {
+    transform: translateX(0) rotate(0deg);
+  }
+  20% {
+    transform: translateX(-4px) rotate(-0.8deg);
+  }
+  45% {
+    transform: translateX(4px) rotate(0.8deg);
+  }
+  70% {
+    transform: translateX(-2px) rotate(-0.4deg);
+  }
+}
+.seat-nudge {
+  animation: seat-nudge 0.36s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
 /* Environment overrides for the 2D fallback tabletop */
 [data-env="cafe-evening"] .oak-frame {
   background-color: #6a4228;
@@ -538,6 +557,7 @@
   .banner-in,
   .reaction-pop,
   .cash-float,
+  .seat-nudge,
   .card-flip {
     animation-duration: 0.01ms;
     animation-iteration-count: 1;

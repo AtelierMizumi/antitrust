@@ -3,6 +3,7 @@ import { type Game, hashState } from '@antitrust/engine'
 import {
   decodeMessage,
   encodeMessage,
+  type LobbyActivityPayload,
   type Message,
   makeMessage,
   type Seat as NetSeat,
@@ -523,6 +524,147 @@ describe('P2pRoomClient state machine', () => {
     expect(state.guestGame?.state.seq).toBe(1)
 
     guest.destroy()
+    host.destroy()
+  })
+
+  it('relays lobby ready, interact, authoritative dice rolls, late-join sync, pruning, and match reset', async () => {
+    const hub = new InMemoryHub()
+    const pool = createPairedRtcPool()
+    const rolls: Array<[number, number]> = [
+      [5, 6],
+      [3, 3],
+    ]
+    let rollIdx = 0
+
+    const makeDeps = (peerId: string): P2pRoomDeps => ({
+      origin: 'http://localhost:5173',
+      createSocket: () => hub.createSocket(),
+      rtcFactory: pool.rtcFactory,
+      fetchIce: async () => [],
+      getPeerId: () => peerId,
+      rollDice: () => rolls[rollIdx++] ?? [2, 4],
+      setTimeout: (fn, ms) => Number(globalThis.setTimeout(fn, Math.min(ms, 5))),
+      clearTimeout: (id) => globalThis.clearTimeout(id),
+      setInterval: () => 1,
+      clearInterval: () => {},
+    })
+
+    const hostLog: LobbyActivityPayload[] = []
+    const guest1Log: LobbyActivityPayload[] = []
+    const guest2Log: LobbyActivityPayload[] = []
+
+    const host = new P2pRoomClient(
+      { onSnapshot: () => {}, onLobbyActivity: (p) => hostLog.push(p) },
+      makeDeps('peer_host_1'),
+    )
+    const guest1 = new P2pRoomClient(
+      { onSnapshot: () => {}, onLobbyActivity: (p) => guest1Log.push(p) },
+      makeDeps('peer_guest_1'),
+    )
+    const guest2 = new P2pRoomClient(
+      { onSnapshot: () => {}, onLobbyActivity: (p) => guest2Log.push(p) },
+      makeDeps('peer_guest_2'),
+    )
+
+    await host.createRoom('Host', 'LNG123')
+    await flush()
+    await guest1.joinRoom('Lan', 'LNG123')
+    await flush()
+
+    // 1. Ready toggle stamped by host
+    guest1.setLobbyReady(true)
+    await flush()
+    expect(hostLog.at(-1)).toMatchObject({
+      kind: 'ready',
+      fromPeerId: 'peer_guest_1',
+      fromName: 'Lan',
+      ready: true,
+    })
+    expect(guest1Log.at(-1)).toMatchObject({
+      kind: 'ready',
+      fromPeerId: 'peer_guest_1',
+      fromName: 'Lan',
+      ready: true,
+    })
+
+    // 2. Seat interaction relayed to all
+    guest1.sendLobbyInteract('peer_host_1', 'Host', 'poke')
+    await flush()
+    expect(hostLog.at(-1)).toMatchObject({
+      kind: 'interact',
+      fromPeerId: 'peer_guest_1',
+      fromName: 'Lan',
+      targetKey: 'peer_host_1',
+      targetName: 'Host',
+      emote: 'poke',
+    })
+    expect(guest1Log.at(-1)).toMatchObject({ kind: 'interact', emote: 'poke' })
+
+    // 3. Authoritative dice roll on host ignores guest values
+    guest1.rollLobbyDice()
+    await flush()
+    expect(hostLog.at(-1)).toMatchObject({
+      kind: 'diceRoll',
+      fromPeerId: 'peer_guest_1',
+      fromName: 'Lan',
+      dice: [5, 6],
+    })
+    expect(guest1Log.at(-1)).toMatchObject({
+      kind: 'diceRoll',
+      fromPeerId: 'peer_guest_1',
+      dice: [5, 6],
+    })
+
+    // 4. Late-joining guest2 immediately receives sync with readyPeers + diceScores
+    await guest2.joinRoom('Minh', 'LNG123')
+    await flush()
+    const syncEvent = guest2Log.find((e) => e.kind === 'sync')
+    expect(syncEvent).toBeDefined()
+    if (syncEvent?.kind === 'sync') {
+      expect(syncEvent.readyPeers).toEqual(['peer_guest_1'])
+      expect(syncEvent.diceScores).toHaveLength(1)
+      expect(syncEvent.diceScores[0]?.actorKey).toBe('peer_guest_1')
+      expect(syncEvent.diceScores[0]?.bestTotal).toBe(11)
+    }
+
+    // 5. Guest1 leaving prunes them from readyPeers
+    guest1.leaveRoom()
+    await flush()
+    const guest3Log: LobbyActivityPayload[] = []
+    const guest3 = new P2pRoomClient(
+      { onSnapshot: () => {}, onLobbyActivity: (p) => guest3Log.push(p) },
+      makeDeps('peer_guest_4'),
+    )
+    await guest3.joinRoom('An', 'LNG123')
+    await flush()
+    const syncAfterLeave = guest3Log.find((e) => e.kind === 'sync')
+    if (syncAfterLeave?.kind === 'sync') {
+      expect(syncAfterLeave.readyPeers).toEqual([])
+    } else {
+      throw new Error('expected sync event after peer leave')
+    }
+
+    // 6. Starting match resets lobby ready/warmup state
+    host.setLobbyReady(true)
+    await flush()
+    host.startMatch([], classicMode.settings, 99)
+    await flush()
+    host.returnToLobby()
+    await flush()
+    const guest5Log: LobbyActivityPayload[] = []
+    const guest5 = new P2pRoomClient(
+      { onSnapshot: () => {}, onLobbyActivity: (p) => guest5Log.push(p) },
+      makeDeps('peer_guest_5'),
+    )
+    await guest5.joinRoom('Binh', 'LNG123')
+    await flush()
+    // Should not send stale readyPeers or diceScores
+    expect(guest5Log.find((e) => e.kind === 'sync')).toBeUndefined()
+
+    guest5.destroy()
+    guest3.destroy()
+    guest2.destroy()
+    guest1.destroy()
     host.destroy()
   })
 })

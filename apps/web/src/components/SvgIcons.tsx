@@ -1,3 +1,4 @@
+import type { LobbyEmoteKind } from '@antitrust/net'
 import type { ReactionKind } from '../game/reactions'
 
 export type UiIconName =
@@ -47,6 +48,10 @@ export type UiIconName =
   | 'trade'
   | 'clock'
   | 'music'
+  | 'cheers'
+  | 'poke'
+  | 'applause'
+  | 'trophy'
 
 function uiIconPaths(name: UiIconName) {
   switch (name) {
@@ -323,6 +328,35 @@ function uiIconPaths(name: UiIconName) {
           <path d="M9 18V5l12-2v13" />
           <circle cx="6" cy="18" r="3" />
           <circle cx="18" cy="16" r="3" />
+        </>
+      )
+    case 'cheers':
+      return (
+        <>
+          <path d="M8 22h8M12 15v7M6 3h12l-1.6 7.5a4.5 4.5 0 0 1-8.8 0L6 3Z" />
+          <path d="M7.2 8h9.6" />
+          <path d="M3 7l1.8 1M21 7l-1.8 1" />
+        </>
+      )
+    case 'poke':
+      return (
+        <>
+          <path d="M12 3l2.2 4.4 4.8.7-3.5 3.4.8 4.8-4.3-2.3-4.3 2.3.8-4.8L5 8.1l4.8-.7Z" />
+          <path d="M4 19l3-2M20 19l-3-2" />
+        </>
+      )
+    case 'applause':
+      return (
+        <>
+          <path d="M12 3v3M5.6 5.6l2.1 2.1M18.4 5.6l-2.1 2.1" />
+          <path d="M7 14l4.5-4.5a1.5 1.5 0 0 1 2.1 2.1L12 13.2l2.6-2.6a1.5 1.5 0 0 1 2.1 2.1l-4.2 4.2a4.5 4.5 0 0 1-6.4 0L4.8 15.6A1.8 1.8 0 0 1 7 14Z" />
+        </>
+      )
+    case 'trophy':
+      return (
+        <>
+          <path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4Z" />
+          <path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3" />
         </>
       )
   }
@@ -657,6 +691,46 @@ export function ReactionBubbleSvg({ kind, label }: { kind: ReactionKind; label: 
     >
       <UiIcon name={iconName} className="h-3.5 w-3.5 shrink-0" />
       <span className="font-display whitespace-nowrap">{label}</span>
+    </div>
+  )
+}
+
+function lobbyEmoteAccent(emote: LobbyEmoteKind): {
+  bg: string
+  stroke: string
+  icon: UiIconName
+} {
+  switch (emote) {
+    case 'cheers':
+      return { bg: '#FEF08A', stroke: '#854D0E', icon: 'cheers' }
+    case 'poke':
+      return { bg: '#FFE4E6', stroke: '#9F1239', icon: 'poke' }
+    case 'wave':
+      return { bg: '#DBEAFE', stroke: '#1E40AF', icon: 'users' }
+    case 'applause':
+      return { bg: '#DCFCE7', stroke: '#166534', icon: 'applause' }
+  }
+}
+
+export function LobbyEmoteBubbleSvg({
+  emote,
+  label,
+  fromName,
+}: {
+  emote: LobbyEmoteKind
+  label: string
+  fromName: string
+}) {
+  const accent = lobbyEmoteAccent(emote)
+  return (
+    <div
+      className="reaction-pop pointer-events-none absolute -top-5 right-2 z-20 inline-flex items-center gap-1 rounded-full border-2 border-ink px-2 py-0.5 text-[11px] font-extrabold shadow-[0_3px_0_#1f2933]"
+      style={{ backgroundColor: accent.bg, color: accent.stroke }}
+    >
+      <UiIcon name={accent.icon} className="h-3.5 w-3.5 shrink-0" />
+      <span className="font-display whitespace-nowrap">
+        {fromName}: {label}
+      </span>
     </div>
   )
 }

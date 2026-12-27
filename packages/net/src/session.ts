@@ -9,6 +9,7 @@ import {
 } from '@antitrust/engine'
 import {
   type ChatPayload,
+  type LobbyActivityPayload,
   type Message,
   makeMessage,
   type NetReactionKind,
@@ -287,6 +288,7 @@ export interface PeerSessionOptions {
   onEvents?: (events: GameEvent[]) => void
   onChat?: (payload: ChatPayload) => void
   onReaction?: (payload: ReactionPayload) => void
+  onLobbyActivity?: (payload: LobbyActivityPayload) => void
   onReturnToLobby?: () => void
   onPong?: (ts: number) => void
   onDesync?: (info: DesyncInfo) => void
@@ -302,6 +304,7 @@ export class PeerSession {
   private readonly onEvents?: (events: GameEvent[]) => void
   private readonly onChat?: (payload: ChatPayload) => void
   private readonly onReaction?: (payload: ReactionPayload) => void
+  private readonly onLobbyActivity?: (payload: LobbyActivityPayload) => void
   private readonly onReturnToLobby?: () => void
   private readonly onPong?: (ts: number) => void
   private readonly onDesync?: (info: DesyncInfo) => void
@@ -313,6 +316,7 @@ export class PeerSession {
     this.onEvents = options.onEvents
     this.onChat = options.onChat
     this.onReaction = options.onReaction
+    this.onLobbyActivity = options.onLobbyActivity
     this.onReturnToLobby = options.onReturnToLobby
     this.onPong = options.onPong
     this.onDesync = options.onDesync
@@ -336,6 +340,10 @@ export class PeerSession {
     playerId: PlayerId | null = null,
   ): void {
     this.sendFn(makeMessage('reaction', { from, playerId, kind, ts: Date.now() }))
+  }
+
+  sendLobbyActivity(payload: LobbyActivityPayload): void {
+    this.sendFn(makeMessage('lobby:activity', payload))
   }
 
   sendPing(ts: number = Date.now()): void {
@@ -409,6 +417,9 @@ export class PeerSession {
         return
       case 'reaction':
         this.onReaction?.(message.payload)
+        return
+      case 'lobby:activity':
+        this.onLobbyActivity?.(message.payload)
         return
       case 'room:lobby':
         this.game = null

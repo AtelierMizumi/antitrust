@@ -7,6 +7,8 @@ import {
   createBrowserSocket,
   DEFAULT_ICE_SERVERS,
   HostSession,
+  type LobbyActivityPayload,
+  type LobbyEmoteKind,
   type Message,
   makeMessage,
   type NetReactionKind,
@@ -17,9 +19,11 @@ import {
   type RtcIceServer,
   SignalingClient,
   type SocketLike,
+  type WarmupScore,
   WebRtcStarHost,
   WebRtcStarPeer,
 } from '@antitrust/net'
+import { recordDiceRoll, rollWarmupDice } from './lobbyLounge'
 import type { Seat as LocalSeat } from './types'
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -28,6 +32,8 @@ const MAX_SEATS = 30
 const MAX_RECONNECT_ATTEMPTS = 5
 const HEARTBEAT_MS = 10_000
 const HASH_CHECK_MS = 20_000
+const LOBBY_RATE_WINDOW_MS = 5_000
+const LOBBY_MAX_PER_WINDOW = 12
 
 export function generateRoomCode(length = 6): string {
   const bytes = new Uint8Array(length)
@@ -179,6 +185,7 @@ export interface P2pRoomCallbacks {
   onEvents?: (events: GameEvent[], prevGame: Game | null, nextGame: Game) => void
   onChat?: (payload: ChatPayload) => void
   onReaction?: (payload: ReactionPayload) => void
+  onLobbyActivity?: (payload: LobbyActivityPayload) => void
   onReturnToLobby?: () => void
   onHostMigrated?: (newHostName: string, isMe: boolean) => void
   onError?: (code: string, message: string, fatal: boolean) => void
@@ -190,6 +197,7 @@ export interface P2pRoomDeps {
   rtcFactory?: RtcFactory
   fetchIce?: () => Promise<RtcIceServer[]>
   getPeerId?: (roomCode: string) => string
+  rollDice?: () => [number, number]
   setTimeout?: (fn: () => void, ms: number) => number
   clearTimeout?: (id: number) => void
   setInterval?: (fn: () => void, ms: number) => number
@@ -212,6 +220,9 @@ export class P2pRoomClient {
   private presenceSeats: NetSeat[] = []
   private botConfigSeats: LocalSeat[] = []
   private lobbySeats: NetSeat[] = []
+  private readyPeers = new Set<string>()
+  private warmupScores: WarmupScore[] = []
+  private lobbyRateMap = new Map<string, number[]>()
   private signaling: SignalingClient | null = null
   private rtcHost: WebRtcStarHost | null = null
   private rtcPeer: WebRtcStarPeer | null = null
@@ -233,6 +244,7 @@ export class P2pRoomClient {
     rtcFactory?: RtcFactory
     fetchIce: () => Promise<RtcIceServer[]>
     getPeerId: (roomCode: string) => string
+    rollDice: () => [number, number]
     setTimeout: (fn: () => void, ms: number) => number
     clearTimeout: (id: number) => void
     setInterval: (fn: () => void, ms: number) => number
@@ -247,6 +259,7 @@ export class P2pRoomClient {
       rtcFactory: deps.rtcFactory,
       fetchIce: deps.fetchIce ?? (() => fetchIceServers(getEdgeBase())),
       getPeerId: deps.getPeerId ?? getOrCreatePeerId,
+      rollDice: deps.rollDice ?? rollWarmupDice,
       setTimeout: deps.setTimeout ?? ((fn, ms) => Number(globalThis.setTimeout(fn, ms))),
       clearTimeout: deps.clearTimeout ?? ((id) => globalThis.clearTimeout(id)),
       setInterval: deps.setInterval ?? ((fn, ms) => Number(globalThis.setInterval(fn, ms))),
@@ -344,6 +357,79 @@ export class P2pRoomClient {
     }
   }
 
+  private resetLobbyLounge(): void {
+    this.readyPeers.clear()
+    this.warmupScores = []
+    this.lobbyRateMap.clear()
+  }
+
+  private allowLobbyAction(peerId: string): boolean {
+    const now = Date.now()
+    const cutoff = now - LOBBY_RATE_WINDOW_MS
+    const list = (this.lobbyRateMap.get(peerId) ?? []).filter((ts) => ts > cutoff)
+    if (list.length >= LOBBY_MAX_PER_WINDOW) {
+      this.lobbyRateMap.set(peerId, list)
+      return false
+    }
+    list.push(now)
+    this.lobbyRateMap.set(peerId, list)
+    return true
+  }
+
+  private applyHostLobbyActivity(
+    actorPeerId: string,
+    actorName: string,
+    payload: LobbyActivityPayload,
+  ): void {
+    if (payload.kind === 'sync') return
+    const now = Date.now()
+    if (payload.kind === 'ready') {
+      if (payload.ready) {
+        this.readyPeers.add(actorPeerId)
+      } else {
+        this.readyPeers.delete(actorPeerId)
+      }
+      const stamped: LobbyActivityPayload = {
+        kind: 'ready',
+        fromPeerId: actorPeerId,
+        fromName: actorName,
+        ready: payload.ready,
+        ts: now,
+      }
+      this.rtcHost?.broadcast(makeMessage('lobby:activity', stamped))
+      this.callbacks.onLobbyActivity?.(stamped)
+      return
+    }
+    if (payload.kind === 'interact') {
+      const stamped: LobbyActivityPayload = {
+        kind: 'interact',
+        fromPeerId: actorPeerId,
+        fromName: actorName,
+        targetKey: payload.targetKey.slice(0, 80),
+        targetName: payload.targetName.slice(0, 80),
+        emote: payload.emote,
+        ts: now,
+      }
+      this.rtcHost?.broadcast(makeMessage('lobby:activity', stamped))
+      this.callbacks.onLobbyActivity?.(stamped)
+      return
+    }
+    if (payload.kind === 'diceRoll') {
+      const dice = this.deps.rollDice()
+      const rolled = recordDiceRoll(this.warmupScores, actorPeerId, actorName, dice)
+      this.warmupScores = rolled.scores
+      const stamped: LobbyActivityPayload = {
+        kind: 'diceRoll',
+        fromPeerId: actorPeerId,
+        fromName: actorName,
+        dice,
+        ts: now,
+      }
+      this.rtcHost?.broadcast(makeMessage('lobby:activity', stamped))
+      this.callbacks.onLobbyActivity?.(stamped)
+    }
+  }
+
   private setupRtcHost(): void {
     this.rtcHost?.close()
     this.rtcHost = new WebRtcStarHost({
@@ -355,8 +441,21 @@ export class P2pRoomClient {
       onPeerOpen: (peerId) => {
         if (this.hostSession) {
           this.hostSession.sendSnapshot(peerId)
-        } else if (this.lobbySeats.length > 0) {
-          this.rtcHost?.send(peerId, makeMessage('roster', { seats: this.lobbySeats }))
+        } else {
+          if (this.lobbySeats.length > 0) {
+            this.rtcHost?.send(peerId, makeMessage('roster', { seats: this.lobbySeats }))
+          }
+          if (this.readyPeers.size > 0 || this.warmupScores.length > 0) {
+            this.rtcHost?.send(
+              peerId,
+              makeMessage('lobby:activity', {
+                kind: 'sync',
+                readyPeers: [...this.readyPeers],
+                diceScores: this.warmupScores,
+                ts: Date.now(),
+              }),
+            )
+          }
         }
         this.emitSnapshot()
       },
@@ -368,7 +467,7 @@ export class P2pRoomClient {
           this.hostSession.handleMessage(peerId, msg)
           return
         }
-        // Handle lobby chat / reactions / ping before match starts
+        // Handle lobby chat / reactions / lounge activity / ping before match starts
         if (msg.type === 'chat') {
           const sender = this.presenceSeats.find((s) => s.peerId === peerId)
           if (!sender) return
@@ -394,6 +493,11 @@ export class P2pRoomClient {
           }
           this.rtcHost?.broadcast(makeMessage('reaction', payload))
           this.callbacks.onReaction?.(payload)
+        } else if (msg.type === 'lobby:activity') {
+          const sender = this.presenceSeats.find((s) => s.peerId === peerId)
+          if (!sender) return
+          if (!this.allowLobbyAction(peerId)) return
+          this.applyHostLobbyActivity(peerId, sender.name, msg.payload)
         } else if (msg.type === 'ping') {
           this.rtcHost?.send(peerId, makeMessage('pong', { ts: msg.payload.ts }))
         }
@@ -424,6 +528,9 @@ export class P2pRoomClient {
       },
       onReaction: (payload) => {
         this.callbacks.onReaction?.(payload)
+      },
+      onLobbyActivity: (payload) => {
+        this.callbacks.onLobbyActivity?.(payload)
       },
       onReturnToLobby: () => {
         this.lastGame = null
@@ -559,6 +666,9 @@ export class P2pRoomClient {
           })
 
           this.lobbySeats = migratedSeats
+          if (!prevGame) {
+            this.resetLobbyLounge()
+          }
           if (prevGame) {
             const reseeded = reseedAfterMigration(prevGame, Math.floor(Math.random() * 0x7fffffff))
             // Update departed human seats to bots so the new host keeps the match moving.
@@ -616,6 +726,9 @@ export class P2pRoomClient {
           const present = new Set(
             this.presenceSeats.map((s) => s.peerId).filter((id): id is string => id !== null),
           )
+          for (const id of [...this.readyPeers]) {
+            if (!present.has(id)) this.readyPeers.delete(id)
+          }
           for (const connected of this.rtcHost?.getConnectedPeerIds() ?? []) {
             if (!present.has(connected)) {
               this.rtcHost?.removePeer(connected)
@@ -685,6 +798,7 @@ export class P2pRoomClient {
     this.errorMessage = null
     this.presenceSeats = []
     this.lobbySeats = []
+    this.resetLobbyLounge()
     this.hostSession = null
     this.peerSession = null
     this.lastGame = null
@@ -716,6 +830,7 @@ export class P2pRoomClient {
     this.errorMessage = null
     this.presenceSeats = []
     this.lobbySeats = []
+    this.resetLobbyLounge()
     this.hostSession = null
     this.peerSession = null
     this.hostPeerId = null
@@ -747,6 +862,7 @@ export class P2pRoomClient {
     })
 
     this.lobbySeats = matchSeats
+    this.resetLobbyLounge()
     this.lastGame = step.game
     this.hostSession = new HostSession({
       game: step.game,
@@ -827,6 +943,59 @@ export class P2pRoomClient {
     }
   }
 
+  setLobbyReady(ready: boolean): void {
+    const payload: LobbyActivityPayload = {
+      kind: 'ready',
+      fromPeerId: this.peerId || null,
+      fromName: this.displayName || 'Player',
+      ready,
+      ts: Date.now(),
+    }
+    if (this.isHost) {
+      if (!this.hostSession) {
+        this.applyHostLobbyActivity(this.peerId, this.displayName || 'Host', payload)
+      }
+    } else if (this.peerSession) {
+      this.peerSession.sendLobbyActivity(payload)
+    }
+  }
+
+  sendLobbyInteract(targetKey: string, targetName: string, emote: LobbyEmoteKind): void {
+    const payload: LobbyActivityPayload = {
+      kind: 'interact',
+      fromPeerId: this.peerId || null,
+      fromName: this.displayName || 'Player',
+      targetKey,
+      targetName,
+      emote,
+      ts: Date.now(),
+    }
+    if (this.isHost) {
+      if (!this.hostSession) {
+        this.applyHostLobbyActivity(this.peerId, this.displayName || 'Host', payload)
+      }
+    } else if (this.peerSession) {
+      this.peerSession.sendLobbyActivity(payload)
+    }
+  }
+
+  rollLobbyDice(): void {
+    const payload: LobbyActivityPayload = {
+      kind: 'diceRoll',
+      fromPeerId: this.peerId || null,
+      fromName: this.displayName || 'Player',
+      dice: [1, 1],
+      ts: Date.now(),
+    }
+    if (this.isHost) {
+      if (!this.hostSession) {
+        this.applyHostLobbyActivity(this.peerId, this.displayName || 'Host', payload)
+      }
+    } else if (this.peerSession) {
+      this.peerSession.sendLobbyActivity(payload)
+    }
+  }
+
   kickPeer(peerId: string): void {
     if (!this.isHost) return
     this.signaling?.kickPeer(peerId)
@@ -838,6 +1007,7 @@ export class P2pRoomClient {
     }
     this.hostSession = null
     this.lastGame = null
+    this.resetLobbyLounge()
     if (this.peerSession) {
       this.peerSession.game = null
     }
@@ -864,6 +1034,7 @@ export class P2pRoomClient {
     this.roomCode = ''
     this.presenceSeats = []
     this.lobbySeats = []
+    this.resetLobbyLounge()
     this.hostPeerId = null
     this.status = 'idle'
     this.errorCode = null
