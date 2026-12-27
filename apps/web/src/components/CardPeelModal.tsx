@@ -47,10 +47,14 @@ export function CardPeelModal({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && revealed) onClose()
-      if (e.key === 'Enter' && !revealed) {
-        setPeel(1)
-        setRevealed(true)
-        playSound('card', muted)
+      if (e.key === 'Enter') {
+        if (revealed) {
+          onClose()
+        } else {
+          setPeel(1)
+          setRevealed(true)
+          playSound('card', muted)
+        }
       }
     }
     window.addEventListener('keydown', onKey)

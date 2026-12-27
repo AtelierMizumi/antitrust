@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { type EnvironmentId, getEnvironmentTheme } from '../game/environments'
 import { formatMoney } from '../game/money'
 import { playSound } from '../game/sound'
-import { computeHopPath } from '../game/tokenPath'
+import { computeHopPath, hopSegmentDurationSec } from '../game/tokenPath'
 import type { Lang } from '../i18n'
 import { pickText, t } from '../i18n'
 import {
@@ -580,7 +580,7 @@ export class TabletopEngine {
     })
     if (path.length === 0) return
 
-    const segDur = Math.min(0.16, Math.max(0.085, 0.85 / path.length))
+    const segDur = hopSegmentDurationSec(path.length)
     this.activeHop = {
       player: lastMoved.player,
       path,

@@ -136,6 +136,8 @@ const vi = {
 
   'action.rollHoldHint': 'Giữ để lắc mạnh',
   'action.rolling': 'Đang lắc…',
+  'action.moving': 'Đang di chuyển…',
+  'action.peelingCard': 'Đang nặn thẻ…',
 
   'card.peelHint': 'Kéo góc thẻ để nặn bài',
   'card.revealNow': 'Mở nhanh',
@@ -557,6 +559,8 @@ const en: Record<TKey, string> = {
 
   'action.rollHoldHint': 'Hold to shake',
   'action.rolling': 'Shaking…',
+  'action.moving': 'Moving…',
+  'action.peelingCard': 'Peeling card…',
 
   'card.peelHint': 'Drag card to peel & reveal',
   'card.revealNow': 'Reveal now',

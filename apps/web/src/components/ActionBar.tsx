@@ -17,6 +17,7 @@ interface ActionBarProps {
   onRollChargeChange?: (power: number) => void
   onOpenManage: () => void
   onOpenTrade?: () => void
+  busyLabel?: string | null
 }
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
@@ -35,6 +36,7 @@ export function ActionBar({
   onRollChargeChange,
   onOpenManage,
   onOpenTrade,
+  busyLabel = null,
 }: ActionBarProps) {
   const [charging, setCharging] = useState(false)
   const [chargeLevel, setChargeLevel] = useState(0)
@@ -60,6 +62,15 @@ export function ActionBar({
       onRollChargeChange?.(0)
     }
   }, [onRollChargeChange])
+
+  if (busyLabel && game.state.winner === null) {
+    return (
+      <div className="paper-card inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-2 text-xs font-extrabold text-ink sm:text-sm">
+        <UiIcon name="dice" className="h-4 w-4 shrink-0 text-coral-dark" />
+        <span>{busyLabel}</span>
+      </div>
+    )
+  }
 
   if (me === null || game.state.winner !== null) return null
   const buttons = moveButtons(game, moves, me)

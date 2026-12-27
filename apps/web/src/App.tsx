@@ -27,6 +27,7 @@ import { TableSeats } from './components/TableSeats'
 import { TradeComposeModal, TradeIncomingModal } from './components/TradeModal'
 import { AmbienceController } from './game/ambience'
 import { type CashDelta, extractCashDeltas } from './game/cashDeltas'
+import { type ChoreographyStep, planChoreography } from './game/choreography'
 import { nextActor, openAuction, openTrade, pendingFor } from './game/deriveMoves'
 import { type EnvironmentId, loadSavedEnvironment, saveEnvironment } from './game/environments'
 import { type LogEntry, renderEvent } from './game/eventText'
@@ -99,6 +100,8 @@ export function App() {
   const [seats, setSeats] = useState<Seat[]>(DEFAULT_SEATS)
   const [settings, setSettings] = useState<Settings>({ ...classicMode.settings })
   const [game, setGame] = useState<Game | null>(null)
+  const [stagedGame, setStagedGame] = useState<Game | null>(null)
+  const [choreoBusyKind, setChoreoBusyKind] = useState<'dice' | 'move' | 'card' | null>(null)
   const [endReason, setEndReason] = useState<'lastStanding' | 'turnLimit' | 'bankruptcyLimit'>(
     'lastStanding',
   )
@@ -145,6 +148,17 @@ export function App() {
   const p2pRef = useRef<P2pRoomClient | null>(null)
   const chatOpenRef = useRef(chatOpen)
   const gameActiveRef = useRef(false)
+  const gameRef = useRef<Game | null>(null)
+  const humanIdsRef = useRef<Set<PlayerId>>(new Set())
+  const choreoRef = useRef<{
+    timer: number | null
+    steps: ChoreographyStep[]
+    index: number
+    prevGame: Game
+    nextGame: Game
+    targetSeq: number
+    pendingRevealEvents: GameEvent[] | null
+  } | null>(null)
   const langRef = useRef<Lang>(lang)
   const mutedRef = useRef(muted)
   const warmupScoresRef = useRef<WarmupScore[]>(warmupScores)
@@ -154,9 +168,11 @@ export function App() {
   const appendEventsRef = useRef<(prevGame: Game, nextGame: Game, events: GameEvent[]) => void>(
     () => {},
   )
+  const runChoreoStepRef = useRef<(index: number) => void>(() => {})
 
   chatOpenRef.current = chatOpen
   gameActiveRef.current = game !== null
+  gameRef.current = game
   langRef.current = lang
   mutedRef.current = muted
   warmupScoresRef.current = warmupScores
@@ -331,6 +347,10 @@ export function App() {
 
   useEffect(() => {
     return () => {
+      if (choreoRef.current?.timer !== null && choreoRef.current?.timer !== undefined) {
+        window.clearTimeout(choreoRef.current.timer)
+      }
+      choreoRef.current = null
       for (const id of reactionTimers.current) window.clearTimeout(id)
       reactionTimers.current = []
       for (const id of loungeTimers.current) window.clearTimeout(id)
@@ -353,8 +373,15 @@ export function App() {
     })
     return s
   }, [isOnline, p2pSnap, seats])
+  humanIdsRef.current = humanIds
 
   const resetMatchUiState = useCallback(() => {
+    if (choreoRef.current?.timer !== null && choreoRef.current?.timer !== undefined) {
+      window.clearTimeout(choreoRef.current.timer)
+    }
+    choreoRef.current = null
+    setStagedGame(null)
+    setChoreoBusyKind(null)
     for (const id of reactionTimers.current) window.clearTimeout(id)
     reactionTimers.current = []
     logSeq.current = 0
@@ -379,14 +406,16 @@ export function App() {
     setSelectedTile(null)
   }, [])
 
-  const appendEvents = useCallback(
-    (prevGame: Game, nextGame: Game, events: GameEvent[]) => {
+  const emitEventSlice = useCallback(
+    (prevGame: Game, nextGame: Game, sliceEvents: GameEvent[], opts?: { skipSfx?: boolean }) => {
+      if (sliceEvents.length === 0) return
+      const curLang = langRef.current
       const additions: LogEntry[] = []
       const byIndex: Array<LogEntry | null> = []
 
-      for (const ev of events) {
+      for (const ev of sliceEvents) {
         logSeq.current += 1
-        const rendered = renderEvent(nextGame, ev, lang)
+        const rendered = renderEvent(nextGame, ev, curLang)
         if (rendered.text === '') {
           byIndex.push(null)
         } else {
@@ -394,76 +423,31 @@ export function App() {
           additions.push(entry)
           byIndex.push(entry)
         }
-        if (ev.type === 'diceRolled') {
-          setDiceKey((k) => k + 1)
-          rollSeq.current += 1
-          setDiceRoll({
-            values: ev.dice,
-            power: pendingRollPower.current,
-            seq: rollSeq.current,
-          })
-          pendingRollPower.current = 0.6
-        }
-        // Only local human-drawn cards trigger the tactile peel-to-reveal modal so bots/remotes keep the game moving.
-        if (ev.type === 'cardDrawn') {
-          const localIds =
-            p2pRoomActiveRef.current && myPlayerIdRef.current !== null
-              ? new Set([myPlayerIdRef.current])
-              : humanIds
-          if (localIds.has(ev.player)) {
-            const found = nextGame.decks.find((c) => c.id === ev.card)
-            if (found) setActiveCard(found)
-          }
-        }
-        if (ev.type === 'moved') {
-          moveSeq.current += 1
-          setLastMoved({
-            player: ev.player,
-            from: ev.from,
-            to: ev.to,
-            direct: false,
-            seq: moveSeq.current,
-          })
-        }
-        if (ev.type === 'jailed') {
-          const prevPos = prevGame.state.players[ev.player]?.pos ?? 0
-          const nextPos = nextGame.state.players[ev.player]?.pos ?? prevPos
-          if (prevPos !== nextPos) {
-            moveSeq.current += 1
-            setLastMoved({
-              player: ev.player,
-              from: prevPos,
-              to: nextPos,
-              direct: true,
-              seq: moveSeq.current,
-            })
-          }
-        }
       }
 
       if (additions.length > 0) {
         setLogs((prev) => [...additions.reverse(), ...prev].slice(0, 80))
       }
 
-      const headlineIdx = pickHeadlineIndex(events)
+      const headlineIdx = pickHeadlineIndex(sliceEvents)
       if (headlineIdx >= 0) {
         const picked = byIndex[headlineIdx]
         if (picked) setBanner(picked)
       }
 
-      const newReactions = extractReactions(events, reactionSeq.current)
+      const newReactions = extractReactions(sliceEvents, reactionSeq.current)
       if (newReactions.length > 0) {
         reactionSeq.current += newReactions.length
         pushTimedReactions(newReactions)
       }
 
-      const newDeltas = extractCashDeltas(events, cashDeltaSeq.current)
+      const newDeltas = extractCashDeltas(sliceEvents, cashDeltaSeq.current)
       if (newDeltas.length > 0) {
         cashDeltaSeq.current += newDeltas.length
         pushTimedCashDeltas(newDeltas)
       }
 
-      for (const ev of events) {
+      for (const ev of sliceEvents) {
         if (ev.type === 'gameEnded') {
           setEndReason(ev.reason)
         }
@@ -475,10 +459,10 @@ export function App() {
               const prevResp = prevAuction.responses[id]
               if (prevResp !== undefined) responseMap.set(id, prevResp)
             }
-            for (const e2 of events) {
+            for (const e2 of sliceEvents) {
               if (e2.type === 'bid') responseMap.set(e2.player, e2.amount)
             }
-            const wonEv = events.find((e2) => e2.type === 'auctionWon')
+            const wonEv = sliceEvents.find((e2) => e2.type === 'auctionWon')
             logSeq.current += 1
             setAuctionSummary({
               id: `ar-${logSeq.current}`,
@@ -494,10 +478,163 @@ export function App() {
         }
       }
 
-      const sfx = soundForEvents(events)
-      if (sfx) playSound(sfx, muted)
+      if (!opts?.skipSfx) {
+        const sfx = soundForEvents(sliceEvents)
+        if (sfx) playSound(sfx, mutedRef.current)
+      }
     },
-    [lang, muted, humanIds, pushTimedReactions, pushTimedCashDeltas],
+    [pushTimedReactions, pushTimedCashDeltas],
+  )
+
+  const flushChoreography = useCallback(() => {
+    const active = choreoRef.current
+    if (!active) return
+    if (active.timer !== null) {
+      window.clearTimeout(active.timer)
+    }
+    const remainingEvents: GameEvent[] = []
+    if (active.pendingRevealEvents) {
+      remainingEvents.push(...active.pendingRevealEvents)
+    }
+    for (let i = active.index + 1; i < active.steps.length; i += 1) {
+      const s = active.steps[i]
+      if (!s) continue
+      if (s.kind === 'card') {
+        remainingEvents.push(...s.revealEvents)
+      } else {
+        remainingEvents.push(...s.events)
+      }
+    }
+    choreoRef.current = null
+    setStagedGame(null)
+    setChoreoBusyKind(null)
+    setActiveCard(null)
+    if (remainingEvents.length > 0) {
+      emitEventSlice(active.prevGame, active.nextGame, remainingEvents, { skipSfx: true })
+    }
+  }, [emitEventSlice])
+
+  const runChoreoStep = useCallback(
+    (index: number) => {
+      const active = choreoRef.current
+      if (!active) return
+      const step = active.steps[index]
+      if (!step) {
+        choreoRef.current = null
+        setStagedGame(null)
+        setChoreoBusyKind(null)
+        return
+      }
+      active.index = index
+      active.timer = null
+      active.pendingRevealEvents = null
+
+      if (step.kind === 'commit') {
+        choreoRef.current = null
+        setStagedGame(null)
+        setChoreoBusyKind(null)
+        emitEventSlice(active.prevGame, active.nextGame, step.events)
+        return
+      }
+
+      setStagedGame(step.displayGame)
+
+      if (step.kind === 'dice') {
+        setChoreoBusyKind('dice')
+        setDiceKey((k) => k + 1)
+        rollSeq.current += 1
+        setDiceRoll({
+          values: step.diceRoll.values,
+          power: step.diceRoll.power,
+          seq: rollSeq.current,
+        })
+        emitEventSlice(active.prevGame, active.nextGame, step.events)
+      } else if (step.kind === 'move') {
+        setChoreoBusyKind('move')
+        moveSeq.current += 1
+        setLastMoved({
+          player: step.move.player,
+          from: step.move.from,
+          to: step.move.to,
+          direct: step.move.direct,
+          seq: moveSeq.current,
+        })
+        emitEventSlice(active.prevGame, active.nextGame, step.events)
+      } else if (step.kind === 'card') {
+        setChoreoBusyKind('card')
+        if (step.gate === 'cardPeel') {
+          active.pendingRevealEvents = step.revealEvents
+          setActiveCard(step.card)
+          return
+        }
+        emitEventSlice(active.prevGame, active.nextGame, step.revealEvents)
+      }
+
+      if (step.waitMs <= 0) {
+        runChoreoStepRef.current(index + 1)
+        return
+      }
+      active.timer = window.setTimeout(() => {
+        runChoreoStepRef.current(index + 1)
+      }, step.waitMs)
+    },
+    [emitEventSlice],
+  )
+  runChoreoStepRef.current = runChoreoStep
+
+  const handleCloseActiveCard = useCallback(() => {
+    setActiveCard(null)
+    const active = choreoRef.current
+    if (active?.steps[active.index]?.kind !== 'card') return
+    const reveal = active.pendingRevealEvents
+    active.pendingRevealEvents = null
+    if (reveal && reveal.length > 0) {
+      emitEventSlice(active.prevGame, active.nextGame, reveal, { skipSfx: true })
+    }
+    runChoreoStepRef.current(active.index + 1)
+  }, [emitEventSlice])
+
+  const appendEvents = useCallback(
+    (prevGame: Game, nextGame: Game, events: GameEvent[]) => {
+      if (choreoRef.current) {
+        flushChoreography()
+      }
+      const localHumanIds =
+        p2pRoomActiveRef.current && myPlayerIdRef.current !== null
+          ? new Set([myPlayerIdRef.current])
+          : humanIdsRef.current
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      const rollPower = pendingRollPower.current
+      pendingRollPower.current = 0.6
+
+      const plan = planChoreography(prevGame, nextGame, events, {
+        localHumanIds,
+        rollPower,
+        reducedMotion,
+      })
+
+      if (plan.instant) {
+        const onlyStep = plan.steps[0]
+        if (onlyStep && onlyStep.kind === 'commit') {
+          emitEventSlice(prevGame, nextGame, onlyStep.events)
+        }
+        return
+      }
+
+      choreoRef.current = {
+        timer: null,
+        steps: plan.steps,
+        index: -1,
+        prevGame,
+        nextGame,
+        targetSeq: nextGame.state.seq,
+        pendingRevealEvents: null,
+      }
+      runChoreoStep(0)
+    },
+    [emitEventSlice, flushChoreography, runChoreoStep],
   )
 
   appendEventsRef.current = appendEvents
@@ -521,6 +658,10 @@ export function App() {
         })
       },
       onGameState: (nextGame) => {
+        if (choreoRef.current && choreoRef.current.targetSeq !== nextGame.state.seq) {
+          flushChoreography()
+        }
+        gameRef.current = nextGame
         setGame((prev) => {
           if (!prev) resetMatchUiState()
           return nextGame
@@ -574,7 +715,14 @@ export function App() {
     })
     p2pRef.current = client
     return client
-  }, [resetMatchUiState, pushTimedReactions, lang, appendChatMessage, handleLobbyActivity])
+  }, [
+    flushChoreography,
+    resetMatchUiState,
+    pushTimedReactions,
+    lang,
+    appendChatMessage,
+    handleLobbyActivity,
+  ])
 
   // Sync host bot configuration whenever seats change in lobby
   useEffect(() => {
@@ -815,12 +963,12 @@ export function App() {
         p2pRef.current.sendCommand(cmd)
         return
       }
-      setGame((current) => {
-        if (!current) return current
-        const step = applyCommand(current, cmd)
-        appendEvents(current, step.game, step.events)
-        return step.game
-      })
+      const current = gameRef.current
+      if (!current) return
+      const step = applyCommand(current, cmd)
+      gameRef.current = step.game
+      setGame(step.game)
+      appendEvents(current, step.game, step.events)
     },
     [appendEvents],
   )
@@ -834,6 +982,7 @@ export function App() {
       return
     }
     const { game: created } = startLocalGame(seats, settings, seed, modeId)
+    gameRef.current = created
     setGame(created)
   }, [lobbyMode, p2pSnap?.isHost, seats, settings, modeId, resetMatchUiState, clearLoungeState])
 
@@ -841,14 +990,26 @@ export function App() {
     if (p2pRoomActiveRef.current && p2pRef.current) {
       p2pRef.current.returnToLobby()
     }
+    gameRef.current = null
     setGame(null)
     clearLoungeState()
     resetMatchUiState()
   }, [resetMatchUiState, clearLoungeState])
 
+  const isChoreographing = stagedGame !== null
+  const viewGame = stagedGame ?? game
+  const choreoBusyLabel =
+    choreoBusyKind === 'dice'
+      ? t(lang, 'action.rolling')
+      : choreoBusyKind === 'move'
+        ? t(lang, 'action.moving')
+        : choreoBusyKind === 'card'
+          ? t(lang, 'action.peelingCard')
+          : null
+
   // Drive bot turns automatically (only locally or on the P2P host).
   useEffect(() => {
-    if (!game || game.state.winner !== null || activeCard !== null) return
+    if (!game || game.state.winner !== null || isChoreographing || activeCard !== null) return
     if (isOnline && !p2pSnap?.isHost) return
     const actor = nextActor(game)
     if (actor === null) return
@@ -868,16 +1029,16 @@ export function App() {
       if (!cancelled && cmd) {
         runCommand(cmd, cmd.type === 'roll' ? { rollPower: 0.65 } : undefined)
       }
-    }, 620)
+    }, 420)
 
     return () => {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [game, seats, activeCard, isOnline, p2pSnap?.isHost, runCommand])
+  }, [game, seats, isChoreographing, activeCard, isOnline, p2pSnap?.isHost, runCommand])
 
   const activeHuman = useMemo(() => {
-    if (!game) return null
+    if (!game || isChoreographing) return null
     const auction = openAuction(game)
     if (auction) {
       const pendingHuman = auction.eligible.find(
@@ -888,7 +1049,7 @@ export function App() {
     const actor = nextActor(game)
     if (actor !== null && humanIds.has(actor)) return actor
     return null
-  }, [game, humanIds])
+  }, [game, isChoreographing, humanIds])
 
   const legal = useMemo(() => {
     if (!game || activeHuman === null) return []
@@ -896,13 +1057,13 @@ export function App() {
   }, [game, activeHuman])
 
   const handleDiceTrayClick = useCallback(() => {
-    if (!game || activeHuman === null) return
+    if (!game || isChoreographing || activeHuman === null) return
     const rollMove = legal.find((m) => m.type === 'roll')
     if (rollMove) {
       playSound('click', muted)
       runCommand(rollMove, { rollPower: 0.72 })
     }
-  }, [game, activeHuman, legal, muted, runCommand])
+  }, [game, isChoreographing, activeHuman, legal, muted, runCommand])
 
   const activeAuction = game ? openAuction(game) : null
   const auctionViewer = useMemo(() => {
@@ -962,7 +1123,7 @@ export function App() {
       setTurnSecondsLeft(0)
       window.clearInterval(interval)
       if (!canEnforce) return
-      if (!isOnline && activeCard !== null) return
+      if (!isOnline && (activeCard !== null || isChoreographing)) return
       const auction = openAuction(game)
       if (auction) {
         const missing = auction.eligible.find((id) => auction.responses[id] === undefined)
@@ -983,15 +1144,27 @@ export function App() {
     }, 1000)
     return () => window.clearInterval(interval)
     // Intentionally re-arm whenever gameSeq advances.
-  }, [game, gameSeq, turnTimerSeconds, isOnline, p2pSnap?.isHost, activeCard, lang, runCommand])
+  }, [
+    game,
+    gameSeq,
+    turnTimerSeconds,
+    isOnline,
+    p2pSnap?.isHost,
+    activeCard,
+    isChoreographing,
+    lang,
+    runCommand,
+  ])
 
-  // Auto-dismiss an unclosed card reveal modal if the turn index advances (e.g. online timeout).
+  // Auto-dismiss an unclosed card reveal modal if the turn index advances outside choreography.
   const turnIndex = game?.state.turn.index ?? -1
   const prevTurnIndexRef = useRef(turnIndex)
   useEffect(() => {
     if (prevTurnIndexRef.current !== turnIndex) {
       prevTurnIndexRef.current = turnIndex
-      setActiveCard(null)
+      if (!choreoRef.current) {
+        setActiveCard(null)
+      }
     }
   }, [turnIndex])
 
@@ -1015,14 +1188,14 @@ export function App() {
   }, [game, isOnline, activeHuman, lang, muted])
 
   const { leftPlayers, rightPlayers } = useMemo(() => {
-    if (!game) return { leftPlayers: [], rightPlayers: [] }
-    const all = game.state.players
+    if (!viewGame) return { leftPlayers: [], rightPlayers: [] }
+    const all = viewGame.state.players
     const split = Math.ceil(all.length / 2)
     return {
       leftPlayers: all.slice(0, split),
       rightPlayers: all.slice(split),
     }
-  }, [game])
+  }, [viewGame])
 
   return (
     <div
@@ -1044,7 +1217,7 @@ export function App() {
             }
           >
             <LazyTabletopCanvas
-              game={game}
+              game={viewGame ?? game}
               lang={lang}
               environment={environment}
               muted={muted}
@@ -1141,15 +1314,18 @@ export function App() {
                 )}
               </button>
             )}
-            {game && game.state.settings.turnLimit > 0 && (
+            {viewGame && viewGame.state.settings.turnLimit > 0 && (
               <span className="tnum hidden items-center rounded-full border border-ink/30 bg-paper-warm px-2 py-0.5 text-[11px] font-extrabold text-ink md:inline-flex">
                 {t(lang, 'hud.turnProgress', {
-                  current: Math.min(game.state.turn.index + 1, game.state.settings.turnLimit),
-                  max: game.state.settings.turnLimit,
+                  current: Math.min(
+                    viewGame.state.turn.index + 1,
+                    viewGame.state.settings.turnLimit,
+                  ),
+                  max: viewGame.state.settings.turnLimit,
                 })}
               </span>
             )}
-            {game && turnSecondsLeft !== null && game.state.winner === null && (
+            {viewGame && turnSecondsLeft !== null && viewGame.state.winner === null && (
               <span
                 className={`tnum hidden items-center gap-1 rounded-full border-2 border-ink px-2 py-0.5 text-[11px] font-extrabold sm:inline-flex ${
                   turnSecondsLeft <= 10 ? 'bg-debt text-white' : 'bg-gold-bright/80 text-ink'
@@ -1245,14 +1421,14 @@ export function App() {
       )}
 
       {/* Floating Active-Game HUD overlays (click-through to 3D canvas outside cards) */}
-      {game && (
+      {viewGame && (
         <>
           {/* Mobile horizontal seat strip */}
           <div className="pointer-events-none fixed inset-x-0 top-16 z-20 px-3 lg:hidden">
             <div className="pointer-events-auto">
               <TableSeats
-                game={game}
-                players={game.state.players}
+                game={viewGame}
+                players={viewGame.state.players}
                 lang={lang}
                 humanIds={humanIds}
                 hostPlayerId={isOnline ? (p2pSnap?.hostPlayerId ?? null) : null}
@@ -1270,7 +1446,7 @@ export function App() {
           <aside className="pointer-events-none fixed top-16 left-4 z-20 hidden max-h-[calc(100dvh-96px)] w-[216px] overflow-y-auto pr-0.5 lg:block">
             <div className="pointer-events-auto pt-1 pb-2">
               <TableSeats
-                game={game}
+                game={viewGame}
                 players={leftPlayers}
                 lang={lang}
                 humanIds={humanIds}
@@ -1289,7 +1465,7 @@ export function App() {
           <aside className="pointer-events-none fixed top-16 right-4 z-20 hidden max-h-[calc(100dvh-260px)] w-[216px] overflow-y-auto pl-0.5 lg:block">
             <div className="pointer-events-auto pt-1 pb-2">
               <TableSeats
-                game={game}
+                game={viewGame}
                 players={rightPlayers}
                 lang={lang}
                 humanIds={humanIds}
@@ -1326,7 +1502,7 @@ export function App() {
             )}
 
             <div className="flex flex-wrap items-center justify-center gap-1.5">
-              {turnSecondsLeft !== null && game.state.winner === null && (
+              {turnSecondsLeft !== null && viewGame.state.winner === null && (
                 <span
                   className={`tnum pointer-events-auto inline-flex items-center gap-1 rounded-full border-2 border-ink px-2 py-0.5 text-[11px] font-extrabold shadow-[0_2px_0_#9b6e43] sm:hidden ${
                     turnSecondsLeft <= 10 ? 'bg-debt text-white' : 'bg-gold-bright text-ink'
@@ -1366,37 +1542,41 @@ export function App() {
               )}
             </div>
 
-            {activeTrade && humanIds.has(activeTrade.from) && !humanIds.has(activeTrade.to) && (
-              <div className="pointer-events-auto flex items-center gap-2 rounded-full border-2 border-ink bg-gold-bright/95 px-3 py-1 text-xs font-extrabold text-ink shadow-[0_3px_0_#9b6e43]">
-                <UiIcon name="trade" className="h-3.5 w-3.5" />
-                <span>
-                  {t(lang, 'trade.waitingBanner', {
-                    name: game.state.players[activeTrade.to]?.name ?? `#${activeTrade.to}`,
-                  })}
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    runCommand({
-                      type: 'cancelTrade',
-                      player: activeTrade.from,
-                      tradeId: activeTrade.id,
-                    })
-                  }
-                  className="btn-tactile btn-tactile-neutral px-2 py-0.5 text-[11px]"
-                >
-                  {t(lang, 'trade.cancel')}
-                </button>
-              </div>
-            )}
+            {!isChoreographing &&
+              activeTrade &&
+              humanIds.has(activeTrade.from) &&
+              !humanIds.has(activeTrade.to) && (
+                <div className="pointer-events-auto flex items-center gap-2 rounded-full border-2 border-ink bg-gold-bright/95 px-3 py-1 text-xs font-extrabold text-ink shadow-[0_3px_0_#9b6e43]">
+                  <UiIcon name="trade" className="h-3.5 w-3.5" />
+                  <span>
+                    {t(lang, 'trade.waitingBanner', {
+                      name: viewGame.state.players[activeTrade.to]?.name ?? `#${activeTrade.to}`,
+                    })}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      runCommand({
+                        type: 'cancelTrade',
+                        player: activeTrade.from,
+                        tradeId: activeTrade.id,
+                      })
+                    }
+                    className="btn-tactile btn-tactile-neutral px-2 py-0.5 text-[11px]"
+                  >
+                    {t(lang, 'trade.cancel')}
+                  </button>
+                </div>
+              )}
 
             <div className="pointer-events-auto">
               <ActionBar
-                game={game}
-                moves={legal}
+                game={viewGame}
+                moves={isChoreographing ? [] : legal}
                 me={activeHuman}
                 lang={lang}
                 muted={muted}
+                busyLabel={choreoBusyLabel}
                 onCommand={runCommand}
                 onRollChargeChange={setRollChargePower}
                 onOpenManage={() => setManageOpen(true)}
@@ -1411,17 +1591,17 @@ export function App() {
         </>
       )}
 
-      {game && selectedTile !== null && (
+      {viewGame && selectedTile !== null && (
         <DeedPopover
-          game={game}
+          game={viewGame}
           tileIndex={selectedTile}
           lang={lang}
           activePlayer={activeHuman}
-          canManage={activeHuman !== null && pendingFor(game, activeHuman)?.kind === 'manage'}
+          canManage={activeHuman !== null && pendingFor(viewGame, activeHuman)?.kind === 'manage'}
           canLiquidate={
             activeHuman !== null &&
-            (pendingFor(game, activeHuman)?.kind === 'debt' ||
-              pendingFor(game, activeHuman)?.kind === 'buy')
+            (pendingFor(viewGame, activeHuman)?.kind === 'debt' ||
+              pendingFor(viewGame, activeHuman)?.kind === 'buy')
           }
           onCommand={runCommand}
           onTradeTile={handleTradeTile}
@@ -1480,7 +1660,7 @@ export function App() {
           />
         )}
 
-      {game && activeTrade && humanIds.has(activeTrade.to) && (
+      {game && !isChoreographing && activeTrade && humanIds.has(activeTrade.to) && (
         <TradeIncomingModal
           game={game}
           trade={activeTrade}
@@ -1490,7 +1670,7 @@ export function App() {
         />
       )}
 
-      {game && activeAuction && auctionViewer !== null && (
+      {game && !isChoreographing && activeAuction && auctionViewer !== null && (
         <AuctionModal
           key={activeAuction.id}
           game={game}
@@ -1501,7 +1681,7 @@ export function App() {
         />
       )}
 
-      {game && auctionSummary && !activeAuction && (
+      {game && !isChoreographing && auctionSummary && !activeAuction && (
         <AuctionResultModal
           key={auctionSummary.id}
           game={game}
@@ -1511,9 +1691,9 @@ export function App() {
         />
       )}
 
-      {game && inspectedPlayer !== null && (
+      {viewGame && inspectedPlayer !== null && (
         <PlayerAssetsModal
-          game={game}
+          game={viewGame}
           playerId={inspectedPlayer}
           lang={lang}
           canTrade={canQuickTradeWith(inspectedPlayer)}
@@ -1522,7 +1702,7 @@ export function App() {
         />
       )}
 
-      {game && activeDebt && !activeCard && (
+      {game && !isChoreographing && activeDebt && !activeCard && (
         <DebtModal game={game} debt={activeDebt} lang={lang} onCommand={runCommand} />
       )}
 
@@ -1532,11 +1712,11 @@ export function App() {
           lang={lang}
           muted={muted}
           secondsLeft={isOnline ? turnSecondsLeft : null}
-          onClose={() => setActiveCard(null)}
+          onClose={handleCloseActiveCard}
         />
       )}
 
-      {game && game.state.winner !== null && (
+      {game && !isChoreographing && game.state.winner !== null && (
         <GameOverModal
           game={game}
           lang={lang}

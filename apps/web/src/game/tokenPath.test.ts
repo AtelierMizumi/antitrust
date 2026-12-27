@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computeHopPath } from './tokenPath'
+import { computeHopPath, computeMoveDurationMs, hopSegmentDurationSec } from './tokenPath'
 
 describe('computeHopPath', () => {
   it('returns empty path when staying on the same tile', () => {
@@ -26,5 +26,25 @@ describe('computeHopPath', () => {
   it('throws when from or to is out of range', () => {
     expect(() => computeHopPath(-1, 5)).toThrow()
     expect(() => computeHopPath(0, 40)).toThrow()
+  })
+})
+
+describe('hop timing helpers', () => {
+  it('keeps short rolls readable and caps long card trips briskly', () => {
+    expect(hopSegmentDurationSec(0)).toBe(0)
+    expect(hopSegmentDurationSec(4)).toBeCloseTo(0.15, 5)
+    expect(hopSegmentDurationSec(10)).toBeCloseTo(0.085, 5)
+    const longSeg = hopSegmentDurationSec(25)
+    expect(longSeg).toBeGreaterThanOrEqual(0.036)
+    expect(25 * longSeg).toBeLessThanOrEqual(1.4)
+  })
+
+  it('computes total move duration including settle beat', () => {
+    expect(computeMoveDurationMs(5, 5)).toBe(0)
+    const dur = computeMoveDurationMs(0, 7)
+    expect(dur).toBeGreaterThan(600)
+    expect(dur).toBeLessThan(1500)
+    const directDur = computeMoveDurationMs(30, 10, 40, { direct: true })
+    expect(directDur).toBeLessThan(500)
   })
 })

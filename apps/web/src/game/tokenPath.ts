@@ -35,3 +35,28 @@ export function computeHopPath(
   }
   return path
 }
+
+/**
+ * Duration in seconds of a single pawn hop arc.
+ * Short dice rolls (1–12 tiles) hop briskly with readable beats; long card trips
+ * (13–39 tiles) tighten per-tile timing so the full trip stays under ~1.4s.
+ */
+export function hopSegmentDurationSec(stepCount: number): number {
+  if (stepCount <= 0) return 0
+  if (stepCount <= 12) return Math.min(0.15, Math.max(0.085, 0.85 / stepCount))
+  return Math.max(0.036, 1.35 / stepCount)
+}
+
+/**
+ * Total wait time (ms) for a pawn hop animation plus a brief landing settle beat.
+ */
+export function computeMoveDurationMs(
+  from: number,
+  to: number,
+  boardSize = 40,
+  options?: HopPathOptions,
+): number {
+  const path = computeHopPath(from, to, boardSize, options)
+  if (path.length === 0) return 0
+  return Math.round(path.length * hopSegmentDurationSec(path.length) * 1000 + 200)
+}
