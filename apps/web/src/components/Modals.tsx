@@ -12,11 +12,19 @@ interface ManageModalProps {
   game: Game
   player: PlayerId
   lang: Lang
+  canBuildAndUnmortgage?: boolean
   onCommand: (cmd: Command) => void
   onClose: () => void
 }
 
-export function ManageModal({ game, player, lang, onCommand, onClose }: ManageModalProps) {
+export function ManageModal({
+  game,
+  player,
+  lang,
+  canBuildAndUnmortgage = true,
+  onCommand,
+  onClose,
+}: ManageModalProps) {
   const tiles = listManagedTiles(game, player)
 
   useEffect(() => {
@@ -53,6 +61,11 @@ export function ManageModal({ game, player, lang, onCommand, onClose }: ManageMo
         </div>
 
         <div className="flex flex-col gap-2 overflow-y-auto pr-1">
+          {!canBuildAndUnmortgage && (
+            <div className="rounded-xl border border-oak-dark/40 bg-gold-bright/30 px-3 py-2 text-xs font-bold text-ink">
+              {t(lang, 'manage.buyStepHint')}
+            </div>
+          )}
           {tiles.length === 0 ? (
             <div className="py-8 text-center text-sm font-medium text-ink-soft">
               {t(lang, 'debt.noAssets')}
@@ -124,7 +137,7 @@ export function ManageModal({ game, player, lang, onCommand, onClose }: ManageMo
                       <>
                         <button
                           type="button"
-                          disabled={!checks.build.ok}
+                          disabled={!canBuildAndUnmortgage || !checks.build.ok}
                           title={
                             checks.build.reasonKey
                               ? t(lang, checks.build.reasonKey as TKey)
@@ -153,7 +166,7 @@ export function ManageModal({ game, player, lang, onCommand, onClose }: ManageMo
                     {st.mortgaged ? (
                       <button
                         type="button"
-                        disabled={!checks.unmortgage.ok}
+                        disabled={!canBuildAndUnmortgage || !checks.unmortgage.ok}
                         title={
                           checks.unmortgage.reasonKey
                             ? t(lang, checks.unmortgage.reasonKey as TKey)
@@ -513,6 +526,280 @@ export function GameOverModal({
             </button>
           )}
         </div>
+      </div>
+    </div>
+  )
+}
+
+export interface AuctionSummary {
+  id: string
+  tile: number
+  winner: PlayerId | null
+  winningBid: number
+  responses: Array<{ player: PlayerId; amount: number | 'pass' }>
+}
+
+export function AuctionResultModal({
+  game,
+  summary,
+  lang,
+  onClose,
+}: {
+  game: Game
+  summary: AuctionSummary
+  lang: Lang
+  onClose: () => void
+}) {
+  const tile = game.board.tiles[summary.tile]
+  const winner = summary.winner !== null ? game.state.players[summary.winner] : undefined
+  const sorted = [...summary.responses].sort((a, b) => {
+    const va = a.amount === 'pass' ? -1 : a.amount
+    const vb = b.amount === 'pass' ? -1 : b.amount
+    return vb - va
+  })
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Enter') onClose()
+    }
+    const timer = window.setTimeout(onClose, 4500)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [onClose])
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="auction-result-title"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
+    >
+      <div className="pop-in paper-card flex w-full max-w-md flex-col gap-3.5 rounded-2xl p-5">
+        <div className="flex items-start justify-between gap-2 border-b-2 border-line pb-2.5">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-gold-bright text-ink">
+              <UiIcon name="gavel" className="h-4 w-4" />
+            </span>
+            <div>
+              <h3
+                id="auction-result-title"
+                className="font-display text-lg font-extrabold text-ink"
+              >
+                {t(lang, 'auction.resultTitle')}
+              </h3>
+              <p className="text-xs font-semibold text-ink-soft">
+                {tile ? pickText(tile.name, lang) : `#${summary.tile}`}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div
+          className={`flex items-center gap-2.5 rounded-xl border-2 px-3 py-2.5 text-sm font-extrabold ${
+            winner ? 'border-ink bg-grass text-felt' : 'border-line bg-paper-warm text-ink-soft'
+          }`}
+        >
+          {winner ? (
+            <>
+              <PawnSvg token={winner.token} color={winner.color} size={28} className="shrink-0" />
+              <span className="tnum">
+                {t(lang, 'auction.resultWinner', {
+                  name: winner.name,
+                  amount: formatMoney(summary.winningBid, lang),
+                })}
+              </span>
+            </>
+          ) : (
+            <span>{t(lang, 'auction.resultNoWinner')}</span>
+          )}
+        </div>
+
+        <div className="flex max-h-52 flex-col gap-1.5 overflow-y-auto pr-1">
+          {sorted.map((entry) => {
+            const pl = game.state.players[entry.player]
+            if (!pl) return null
+            const isWin = summary.winner === entry.player
+            return (
+              <div
+                key={entry.player}
+                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs ${
+                  isWin
+                    ? 'border-oak-dark/60 bg-gold-bright/45 font-extrabold text-ink'
+                    : 'border-line bg-white/85 font-semibold text-ink'
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <PawnSvg token={pl.token} color={pl.color} size={20} className="shrink-0" />
+                  <span className="truncate">{pl.name}</span>
+                  {isWin && <UiIcon name="crown" className="h-3.5 w-3.5 shrink-0 text-gold" />}
+                </span>
+                <span
+                  className={`tnum shrink-0 ${
+                    entry.amount === 'pass' ? 'text-ink-soft' : 'font-extrabold text-felt'
+                  }`}
+                >
+                  {entry.amount === 'pass'
+                    ? t(lang, 'auction.bidderRowPassed')
+                    : formatMoney(entry.amount, lang)}
+                </span>
+              </div>
+            )
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="btn-tactile btn-tactile-primary w-full py-2 text-sm"
+        >
+          {t(lang, 'auction.continue')}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export function PlayerAssetsModal({
+  game,
+  playerId,
+  lang,
+  canTrade,
+  onTrade,
+  onClose,
+}: {
+  game: Game
+  playerId: PlayerId
+  lang: Lang
+  canTrade: boolean
+  onTrade?: (playerId: PlayerId) => void
+  onClose: () => void
+}) {
+  const player = game.state.players[playerId]
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  if (!player) return null
+  const worth = playerNetWorth(game, playerId)
+  const owned = game.board.tiles
+    .map((tile, tileIndex) => ({ tile, tileIndex, st: game.state.tiles[tileIndex] }))
+    .filter((entry) => entry.st?.owner === playerId)
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="portfolio-modal-title"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
+    >
+      <button
+        type="button"
+        aria-label={t(lang, 'manage.close')}
+        onClick={onClose}
+        className="absolute inset-0 cursor-default"
+      />
+      <div className="pop-in paper-card relative z-10 flex max-h-[85vh] w-full max-w-md flex-col gap-3 rounded-2xl p-5">
+        <div className="flex items-center justify-between gap-2 border-b-2 border-line pb-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <PawnSvg token={player.token} color={player.color} size={34} className="shrink-0" />
+            <div className="min-w-0">
+              <h3
+                id="portfolio-modal-title"
+                className="font-display truncate text-lg font-extrabold text-ink"
+              >
+                {t(lang, 'portfolio.title', { name: player.name })}
+              </h3>
+              <div className="tnum flex flex-wrap gap-1.5 text-[11px] font-bold">
+                <span className="text-cash">
+                  {t(lang, 'portfolio.cash')}: {formatMoney(player.cash, lang)}
+                </span>
+                <span className="text-ink-soft">
+                  {t(lang, 'portfolio.netWorth')}: {formatMoney(worth, lang)}
+                </span>
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="btn-tactile btn-tactile-neutral inline-flex shrink-0 items-center gap-1 px-2.5 py-1 text-xs"
+          >
+            <UiIcon name="close" className="h-3.5 w-3.5" />
+            {t(lang, 'manage.close')}
+          </button>
+        </div>
+
+        <div className="text-xs font-extrabold text-ink-soft">
+          {t(lang, 'portfolio.properties', { n: owned.length })}
+        </div>
+
+        <div className="flex max-h-64 flex-col gap-1.5 overflow-y-auto pr-1">
+          {owned.length === 0 ? (
+            <p className="py-6 text-center text-xs font-semibold text-ink-soft">
+              {t(lang, 'portfolio.empty')}
+            </p>
+          ) : (
+            owned.map(({ tile, tileIndex, st }) => {
+              if (!st) return null
+              const color =
+                tile.kind === 'property'
+                  ? (game.board.groups[tile.group]?.color ?? '#64748b')
+                  : tile.kind === 'rail'
+                    ? '#334155'
+                    : '#D97706'
+              return (
+                <div
+                  key={tileIndex}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-line bg-white/85 px-3 py-2 text-xs"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="h-3 w-3 shrink-0 rounded-sm border border-ink/50"
+                      style={{ backgroundColor: color }}
+                    />
+                    <span className="truncate font-bold text-ink">{pickText(tile.name, lang)}</span>
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {st.mortgaged && (
+                      <span className="rounded-md bg-debt/15 px-1.5 py-0.5 text-[10px] font-bold text-debt">
+                        {t(lang, 'board.mortgaged')}
+                      </span>
+                    )}
+                    {tile.kind === 'property' && st.houses > 0 && (
+                      <span className="rounded-md bg-grass px-1.5 py-0.5 text-[10px] font-bold text-felt">
+                        {st.houses === 5
+                          ? t(lang, 'board.hotel')
+                          : t(lang, 'board.houses', { n: st.houses })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )
+            })
+          )}
+        </div>
+
+        {canTrade && onTrade && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose()
+              onTrade(playerId)
+            }}
+            className="btn-tactile btn-tactile-primary inline-flex w-full items-center justify-center gap-1.5 py-2 text-sm"
+          >
+            <UiIcon name="trade" className="h-4 w-4" />
+            {t(lang, 'trade.quickWith', { name: player.name })}
+          </button>
+        )}
       </div>
     </div>
   )

@@ -18,6 +18,7 @@ interface TableSeatsProps {
   layout: 'rail' | 'strip'
   canTradeWith?: (playerId: PlayerId) => boolean
   onQuickTrade?: (playerId: PlayerId) => void
+  onInspectPlayer?: (playerId: PlayerId) => void
 }
 
 const REACTION_KEYS: Record<ReactionKind, TKey> = {
@@ -93,6 +94,7 @@ export function TableSeats({
   layout,
   canTradeWith,
   onQuickTrade,
+  onInspectPlayer,
 }: TableSeatsProps) {
   if (players.length === 0) return null
 
@@ -149,34 +151,70 @@ export function TableSeats({
               </span>
             )}
 
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <PawnSvg token={p.token} color={p.color} size={28} className="shrink-0" />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1">
-                    <span className="font-display truncate text-sm font-extrabold text-ink">
-                      {p.name}
+            {onInspectPlayer ? (
+              <button
+                type="button"
+                aria-label={t(lang, 'portfolio.inspectHint', { name: p.name })}
+                onClick={() => onInspectPlayer(p.id)}
+                className="-mx-1.5 -my-1 flex w-[calc(100%+0.75rem)] items-center justify-between gap-2 rounded-xl px-1.5 py-1 text-left transition hover:bg-paper-warm/70 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ink"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <PawnSvg token={p.token} color={p.color} size={28} className="shrink-0" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1">
+                      <span className="font-display truncate text-sm font-extrabold text-ink underline-offset-2 hover:underline">
+                        {p.name}
+                      </span>
+                    </div>
+                    <span
+                      className={`inline-block rounded-md px-1.5 py-[1px] text-[10px] font-bold ${
+                        isMe
+                          ? 'bg-felt text-paper'
+                          : isRemoteHost
+                            ? 'border border-oak-dark/50 bg-gold-bright/50 text-ink'
+                            : !p.isBot
+                              ? 'border border-felt/30 bg-grass text-felt'
+                              : 'border border-line bg-paper-warm text-ink-soft'
+                      }`}
+                    >
+                      {t(lang, badgeKey)}
                     </span>
                   </div>
-                  <span
-                    className={`inline-block rounded-md px-1.5 py-[1px] text-[10px] font-bold ${
-                      isMe
-                        ? 'bg-felt text-paper'
-                        : isRemoteHost
-                          ? 'border border-oak-dark/50 bg-gold-bright/50 text-ink'
-                          : !p.isBot
-                            ? 'border border-felt/30 bg-grass text-felt'
-                            : 'border border-line bg-paper-warm text-ink-soft'
-                    }`}
-                  >
-                    {t(lang, badgeKey)}
-                  </span>
                 </div>
+                <span className="tnum font-display shrink-0 text-sm font-extrabold text-cash">
+                  {formatMoney(p.cash, lang)}
+                </span>
+              </button>
+            ) : (
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <PawnSvg token={p.token} color={p.color} size={28} className="shrink-0" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1">
+                      <span className="font-display truncate text-sm font-extrabold text-ink">
+                        {p.name}
+                      </span>
+                    </div>
+                    <span
+                      className={`inline-block rounded-md px-1.5 py-[1px] text-[10px] font-bold ${
+                        isMe
+                          ? 'bg-felt text-paper'
+                          : isRemoteHost
+                            ? 'border border-oak-dark/50 bg-gold-bright/50 text-ink'
+                            : !p.isBot
+                              ? 'border border-felt/30 bg-grass text-felt'
+                              : 'border border-line bg-paper-warm text-ink-soft'
+                      }`}
+                    >
+                      {t(lang, badgeKey)}
+                    </span>
+                  </div>
+                </div>
+                <span className="tnum font-display shrink-0 text-sm font-extrabold text-cash">
+                  {formatMoney(p.cash, lang)}
+                </span>
               </div>
-              <span className="tnum font-display shrink-0 text-sm font-extrabold text-cash">
-                {formatMoney(p.cash, lang)}
-              </span>
-            </div>
+            )}
 
             {swatches.length > 0 && (
               <div className="mt-1.5 flex flex-wrap gap-1">

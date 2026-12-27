@@ -118,6 +118,7 @@ describe('protocol envelopes', () => {
         seats,
         state: {
           ...init.game.state,
+          turnTrades: 2,
           pending: [
             {
               id: 5,
@@ -127,6 +128,14 @@ describe('protocol envelopes', () => {
               to: 1,
               offer: { cash: 100, tiles: [1], jailCards: 0 },
               request: { cash: 0, tiles: [3], jailCards: 1 },
+            },
+            {
+              id: 6,
+              kind: 'debt',
+              player: 0,
+              creditor: 'bank',
+              amount: 150,
+              splitTo: [1, 2],
             },
           ],
         },
@@ -232,6 +241,28 @@ describe('protocol envelopes', () => {
       expect(decoded).toEqual(msg)
       const safe = safeParseMessage(JSON.parse(encoded))
       expect(safe.ok).toBe(true)
+    }
+
+    const debtSnap = makeMessage('snapshot', {
+      seats,
+      state: {
+        ...init.game.state,
+        turnTrades: 2,
+        pending: [
+          { id: 6, kind: 'debt', player: 0, creditor: 'bank', amount: 150, splitTo: [1, 2] },
+        ],
+      },
+      board: classicBoard,
+      decks: classicDecks,
+      hash: hashState(init.game.state),
+      boardId: classicBoard.id,
+      modeId: classicMode.id,
+    })
+    expect(debtSnap.type).toBe('snapshot')
+    if (debtSnap.type === 'snapshot') {
+      expect(debtSnap.payload.state.turnTrades).toBe(2)
+      const d = debtSnap.payload.state.pending[0]
+      expect(d?.kind === 'debt' ? d.splitTo : undefined).toEqual([1, 2])
     }
   })
 

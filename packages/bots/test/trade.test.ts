@@ -185,4 +185,77 @@ describe('bot trade evaluation', () => {
       tradeId: t2.id,
     })
   })
+
+  it('proactively proposes a fair trade to complete a color group when turnTrades === 0', () => {
+    const g = groupTileIndices(1)
+    if (g.length < 2) throw new Error('expected group with >= 2 tiles')
+    const missing = g[g.length - 1] as number
+
+    const init = createGame({
+      modeId: 'classic',
+      board: classicBoard,
+      decks: classicDecks,
+      settings: { ...classicMode.settings, maxPlayers: 30 },
+      players: [
+        { id: 0, name: 'Bot', isBot: true },
+        { id: 1, name: 'Opp', isBot: false },
+      ],
+      seed: 303,
+    })
+    const st = JSON.parse(JSON.stringify(init.game.state)) as Game['state']
+    st.pending = [{ id: 1, kind: 'manage', player: 0 }]
+    st.turnTrades = 0
+    if (st.players[0]) st.players[0].cash = 1500
+    for (let i = 0; i < g.length - 1; i++) {
+      st.tiles[g[i] as number] = { owner: 0, mortgaged: false, houses: 0 }
+    }
+    st.tiles[missing] = { owner: 1, mortgaged: false, houses: 0 }
+    const game: Game = { ...init.game, state: st }
+
+    const cmd = botCommand(game, 0, 'normal')
+    expect(cmd?.type).toBe('proposeTrade')
+    if (cmd?.type === 'proposeTrade') {
+      expect(cmd.to).toBe(1)
+      expect(cmd.request.tiles).toContain(missing)
+      // Must be strictly legal to apply
+      expect(() => apply(game, cmd)).not.toThrow()
+    }
+
+    // Same state with turnTrades >= 1 must NOT spam another trade proposal
+    const afterCap: Game = { ...game, state: { ...game.state, turnTrades: 1 } }
+    expect(botCommand(afterCap, 0, 'normal')?.type).toBe('endTurn')
+  })
+
+  it('sends a legal counterTrade on slightly undervalued offers and stops at turnTrades >= 2', () => {
+    const g1 = groupTileIndices(1)
+    const t0 = g1[0] as number
+    const price = tilePrice(t0)
+
+    // Offer ~95% of list value for 1 of 3 streets with rich proposer -> bot counters asking a modest top-up!
+    const offerCash = Math.round(price * 0.95)
+    const nearMiss = makeTradeGame(
+      (st) => {
+        st.tiles[t0] = { owner: 1, mortgaged: false, houses: 0 }
+        if (st.players[0]) st.players[0].cash = 1500
+        st.turnTrades = 0
+      },
+      { cash: offerCash, tiles: [], jailCards: 0 },
+      { cash: 0, tiles: [t0], jailCards: 0 },
+    )
+
+    const counterCmd = botCommand(nearMiss.game, 1, 'normal')
+    expect(counterCmd?.type).toBe('counterTrade')
+    if (counterCmd?.type === 'counterTrade') {
+      expect(counterCmd.request.cash).toBeGreaterThan(offerCash)
+      expect(counterCmd.request.cash).toBeLessThanOrEqual(1500)
+      expect(() => apply(nearMiss.game, counterCmd)).not.toThrow()
+    }
+
+    // Once turnTrades >= 2, bot stops countering and cleanly accepts/rejects
+    const capped: Game = {
+      ...nearMiss.game,
+      state: { ...nearMiss.game.state, turnTrades: 2 },
+    }
+    expect(botCommand(capped, 1, 'normal')?.type).toBe('rejectTrade')
+  })
 })

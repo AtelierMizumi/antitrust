@@ -84,3 +84,9 @@ While `pending.kind === 'trade'`:
   - `legalMoves(game, trade.from)` returns `[cancelTrade]`.
   - All other players get `[]`.
 - `tradableTiles(game, player)` returns all `TileIndex` values currently owned by `player` that satisfy the house-free tradability rule (including mortgaged tiles with no houses in their group).
+
+## Hardening additions
+
+- **Split card debt (`debt.splitTo`)**: When a card with `{ kind: 'each', amount: -X }` exceeds the active player's cash, the engine records `splitTo: PlayerId[]` on the `debt` pending item (if liquidatable) so `payDebt` distributes `floor(amount / splitTo.length)` to each active opponent (remainder or inactive shares go to `bank`). If max liquidation cannot cover the debt or the player declares voluntary `bankrupt`, `bankruptToSplit` liquidates houses, splits remaining cash evenly across active `splitTo` recipients (remainder to `bank`), and returns all tiles to the bank.
+- **Liquidating during `buy`**: `sellHouses` and `mortgage` are legal during `pending.kind === 'buy'` so cash-tight players can raise funds to buy the landed tile; `build` and `unmortgage` remain restricted to `manage`.
+- **Per-turn trade counter (`state.turnTrades`)**: Initialized to `0`, incremented on `proposeTrade` and `counterTrade`, and reset to `0` on `advanceTurn` so bots can bound proactive trade offers and counter-offer chains deterministically.

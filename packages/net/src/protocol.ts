@@ -102,6 +102,7 @@ const PendingSchema = z.discriminatedUnion('kind', [
     player: PlayerIdSchema,
     creditor: CreditorSchema,
     amount: z.number().int(),
+    splitTo: z.array(PlayerIdSchema).optional(),
   }),
   z.object({
     id: z.number().int(),
@@ -135,6 +136,7 @@ const RawGameStateSchema = z.looseObject({
   lastRoll: z
     .object({ player: PlayerIdSchema, dice: z.tuple([z.number().int(), z.number().int()]) })
     .nullable(),
+  turnTrades: z.number().int().nonnegative().optional(),
 }) satisfies z.ZodType<GameState>
 
 /** Loose validation keeps unknown keys at runtime while exposing the exact GameState type. */

@@ -405,6 +405,23 @@ const vi = {
   'token.random': 'Ngẫu nhiên',
   'token.inUse': 'Đang dùng',
   'token.done': 'Xong',
+
+  'auction.resultTitle': 'Kết quả đấu giá kín',
+  'auction.resultWinner': '{name} thắng với giá {amount}!',
+  'auction.resultNoWinner': 'Không ai trả giá — tài sản vẫn còn trống.',
+  'auction.continue': 'Tiếp tục',
+  'auction.bidderRowPassed': 'Đã bỏ qua',
+
+  'portfolio.title': 'Tài sản của {name}',
+  'portfolio.netWorth': 'Tổng tài sản',
+  'portfolio.cash': 'Tiền mặt',
+  'portfolio.properties': 'Bất động sản đang giữ ({n})',
+  'portfolio.empty': 'Chưa sở hữu bất động sản nào.',
+  'portfolio.inspectHint': 'Xem tài sản của {name}',
+
+  'p2p.peerReplacedByBot': '{name} đã rời phòng — Bot sẽ chơi thay!',
+  'p2p.peerReclaimed': '{name} đã quay lại điều khiển ghế!',
+  'manage.buyStepHint': 'Đang quyết định mua đất — chỉ có thể cầm cố hoặc bán nhà để xoay tiền.',
 }
 
 export type TKey = keyof typeof vi
@@ -809,6 +826,23 @@ const en: Record<TKey, string> = {
   'token.random': 'Random',
   'token.inUse': 'In use',
   'token.done': 'Done',
+
+  'auction.resultTitle': 'Sealed auction results',
+  'auction.resultWinner': '{name} wins for {amount}!',
+  'auction.resultNoWinner': 'No bids placed — property stays unowned.',
+  'auction.continue': 'Continue',
+  'auction.bidderRowPassed': 'Passed',
+
+  'portfolio.title': '{name}’s portfolio',
+  'portfolio.netWorth': 'Net worth',
+  'portfolio.cash': 'Cash',
+  'portfolio.properties': 'Owned properties ({n})',
+  'portfolio.empty': 'No properties owned yet.',
+  'portfolio.inspectHint': 'Inspect {name}’s properties',
+
+  'p2p.peerReplacedByBot': '{name} disconnected — a bot took over!',
+  'p2p.peerReclaimed': '{name} reconnected and reclaimed their seat!',
+  'manage.buyStepHint': 'Deciding a purchase — you may only mortgage or sell houses to raise cash.',
 }
 
 export function interpolate(template: string, params?: Record<string, string | number>): string {

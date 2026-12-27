@@ -60,7 +60,15 @@ export type Pending =
       responses: Partial<Record<PlayerId, number | 'pass'>>
     }
   | { id: number; kind: 'manage'; player: PlayerId }
-  | { id: number; kind: 'debt'; player: PlayerId; creditor: Creditor; amount: number }
+  | {
+      id: number
+      kind: 'debt'
+      player: PlayerId
+      creditor: Creditor
+      amount: number
+      /** When set (e.g. "pay each player" card), debt distributes evenly to these recipients instead of bank. */
+      splitTo?: PlayerId[]
+    }
   | {
       id: number
       kind: 'trade'
@@ -95,6 +103,8 @@ export interface GameState {
   nextId: number
   winner: PlayerId | null
   lastRoll: { player: PlayerId; dice: [number, number] } | null
+  /** Count of trade proposals/counter-offers made during the current turn (resets on advanceTurn). */
+  turnTrades?: number
 }
 
 export type Command =

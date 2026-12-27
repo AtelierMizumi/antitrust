@@ -10,6 +10,7 @@ interface CardPeelModalProps {
   card: Card
   lang: Lang
   muted: boolean
+  secondsLeft?: number | null
   onClose: () => void
 }
 
@@ -17,7 +18,13 @@ interface CardPeelModalProps {
  * Interactive "nặn thẻ" card reveal modal. Players drag the card cover to peek
  * at the card underneath, or snap/click Reveal Now for instant play.
  */
-export function CardPeelModal({ card, lang, muted, onClose }: CardPeelModalProps) {
+export function CardPeelModal({
+  card,
+  lang,
+  muted,
+  secondsLeft = null,
+  onClose,
+}: CardPeelModalProps) {
   const reducedMotion =
     typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -170,6 +177,16 @@ export function CardPeelModal({ card, lang, muted, onClose }: CardPeelModalProps
         >
           {t(lang, 'card.revealNow')}
         </button>
+      )}
+      {secondsLeft !== null && (
+        <span
+          className={`tnum inline-flex items-center gap-1 rounded-full border-2 border-ink px-2.5 py-0.5 text-xs font-extrabold ${
+            secondsLeft <= 10 ? 'bg-debt text-white' : 'bg-gold-bright text-ink'
+          }`}
+        >
+          <UiIcon name="clock" className="h-3.5 w-3.5" />
+          {t(lang, 'hud.timerSeconds', { s: secondsLeft })}
+        </span>
       )}
     </div>
   )

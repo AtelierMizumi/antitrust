@@ -40,6 +40,7 @@ const HEARTBEAT_MS = 10_000
 const HASH_CHECK_MS = 20_000
 const LOBBY_RATE_WINDOW_MS = 5_000
 const LOBBY_MAX_PER_WINDOW = 12
+const DEFAULT_DISCONNECT_BOT_GRACE_MS = 6_000
 
 export function generateRoomCode(length = 6): string {
   const bytes = new Uint8Array(length)
@@ -81,6 +82,22 @@ export function buildEdgeWsUrl(origin: string, code: string, edgeBase?: string):
   return `${wsBase}/rooms/${encodeURIComponent(code.trim().toUpperCase())}`
 }
 
+function dedupeSeatName(raw: string, fallback: string, usedNames: Set<string>): string {
+  const base = raw.trim() || fallback
+  const lowerBase = base.toLowerCase()
+  if (!usedNames.has(lowerBase)) {
+    usedNames.add(lowerBase)
+    return base
+  }
+  let n = 2
+  while (usedNames.has(`${base} ${n}`.toLowerCase())) {
+    n += 1
+  }
+  const unique = `${base} ${n}`
+  usedNames.add(unique.toLowerCase())
+  return unique
+}
+
 export function buildOnlineMatchSeats(
   presence: readonly NetSeat[],
   botConfigSeats: readonly LocalSeat[],
@@ -92,6 +109,7 @@ export function buildOnlineMatchSeats(
   const bots = botConfigSeats.filter((s) => s.kind === 'bot')
   const usedTokens = new Set<string>()
   const usedColors = new Set<string>()
+  const usedNames = new Set<string>()
 
   // Reserve explicit picks first so auto-assigned seats never collide with them.
   for (const h of humans) {
@@ -122,7 +140,7 @@ export function buildOnlineMatchSeats(
     usedColors.add(color.toUpperCase())
     combined.push({
       peerId: h.peerId,
-      name: h.name,
+      name: dedupeSeatName(h.name, `Player ${combined.length + 1}`, usedNames),
       isHost: h.isHost,
       isBot: false,
       playerId: combined.length,
@@ -144,7 +162,7 @@ export function buildOnlineMatchSeats(
     usedColors.add(color.toUpperCase())
     combined.push({
       peerId: null,
-      name: b.name.trim() || `Bot ${combined.length}`,
+      name: dedupeSeatName(b.name, `Bot ${combined.length}`, usedNames),
       isHost: false,
       isBot: true,
       playerId: combined.length,
@@ -235,6 +253,8 @@ export interface P2pRoomCallbacks {
   onLobbyActivity?: (payload: LobbyActivityPayload) => void
   onReturnToLobby?: () => void
   onHostMigrated?: (newHostName: string, isMe: boolean) => void
+  onPeerReplacedByBot?: (name: string) => void
+  onPeerReclaimed?: (name: string) => void
   onError?: (code: string, message: string, fatal: boolean) => void
 }
 
@@ -245,6 +265,7 @@ export interface P2pRoomDeps {
   fetchIce?: () => Promise<RtcIceServer[]>
   getPeerId?: (roomCode: string) => string
   rollDice?: () => [number, number]
+  disconnectBotGraceMs?: number
   setTimeout?: (fn: () => void, ms: number) => number
   clearTimeout?: (id: number) => void
   setInterval?: (fn: () => void, ms: number) => number
@@ -271,6 +292,8 @@ export class P2pRoomClient {
   private seatAppearance = new Map<string, TokenAppearance>()
   private warmupScores: WarmupScore[] = []
   private lobbyRateMap = new Map<string, number[]>()
+  private disconnectTimers = new Map<string, number>()
+  private replacedPeers = new Map<string, PlayerId>()
   private signaling: SignalingClient | null = null
   private rtcHost: WebRtcStarHost | null = null
   private rtcPeer: WebRtcStarPeer | null = null
@@ -293,6 +316,7 @@ export class P2pRoomClient {
     fetchIce: () => Promise<RtcIceServer[]>
     getPeerId: (roomCode: string) => string
     rollDice: () => [number, number]
+    disconnectBotGraceMs: number
     setTimeout: (fn: () => void, ms: number) => number
     clearTimeout: (id: number) => void
     setInterval: (fn: () => void, ms: number) => number
@@ -308,6 +332,7 @@ export class P2pRoomClient {
       fetchIce: deps.fetchIce ?? (() => fetchIceServers(getEdgeBase())),
       getPeerId: deps.getPeerId ?? getOrCreatePeerId,
       rollDice: deps.rollDice ?? rollWarmupDice,
+      disconnectBotGraceMs: deps.disconnectBotGraceMs ?? DEFAULT_DISCONNECT_BOT_GRACE_MS,
       setTimeout: deps.setTimeout ?? ((fn, ms) => Number(globalThis.setTimeout(fn, ms))),
       clearTimeout: deps.clearTimeout ?? ((id) => globalThis.clearTimeout(id)),
       setInterval: deps.setInterval ?? ((fn, ms) => Number(globalThis.setInterval(fn, ms))),
@@ -360,6 +385,77 @@ export class P2pRoomClient {
     if (this.hashCheckTimer !== null) {
       this.deps.clearInterval(this.hashCheckTimer)
       this.hashCheckTimer = null
+    }
+    for (const id of this.disconnectTimers.values()) {
+      this.deps.clearTimeout(id)
+    }
+    this.disconnectTimers.clear()
+  }
+
+  private setMatchSeatBotStatus(peerId: string, playerId: PlayerId, isBot: boolean): string | null {
+    const hs = this.hostSession
+    if (!hs || hs.game.state.winner !== null) return null
+    const targetPlayer = hs.game.state.players[playerId]
+    if (!targetPlayer || targetPlayer.isBot === isBot) return null
+
+    const nextGame: Game = {
+      ...hs.game,
+      state: {
+        ...hs.game.state,
+        players: hs.game.state.players.map((p) => (p.id === playerId ? { ...p, isBot } : p)),
+      },
+    }
+    hs.game = nextGame
+    this.lastGame = nextGame
+    const nextSeats = hs.seats.map((s) =>
+      s.playerId === playerId ? { ...s, isBot, peerId: s.peerId ?? peerId } : s,
+    )
+    hs.seats = nextSeats
+    this.lobbySeats = nextSeats
+    hs.broadcastSnapshot()
+    this.callbacks.onGameState?.(nextGame, nextSeats)
+    this.emitSnapshot()
+    return targetPlayer.name
+  }
+
+  private reconcileMatchPresence(present: ReadonlySet<string>): void {
+    const hs = this.hostSession
+    if (!hs || hs.game.state.winner !== null) return
+
+    for (const seat of hs.seats) {
+      if (seat.isHost || seat.peerId === null || seat.playerId === null) continue
+      const peerId = seat.peerId
+      const playerId = seat.playerId
+
+      if (present.has(peerId)) {
+        const pendingTimer = this.disconnectTimers.get(peerId)
+        if (pendingTimer !== undefined) {
+          this.deps.clearTimeout(pendingTimer)
+          this.disconnectTimers.delete(peerId)
+        }
+        if (this.replacedPeers.has(peerId)) {
+          this.replacedPeers.delete(peerId)
+          const reclaimedName = this.setMatchSeatBotStatus(peerId, playerId, false)
+          if (reclaimedName) this.callbacks.onPeerReclaimed?.(reclaimedName)
+        }
+        continue
+      }
+
+      if (seat.isBot || this.disconnectTimers.has(peerId) || this.replacedPeers.has(peerId)) {
+        continue
+      }
+      const timerId = this.deps.setTimeout(() => {
+        this.disconnectTimers.delete(peerId)
+        if (!this.isHost || !this.hostSession) return
+        const stillPresent = this.presenceSeats.some((s) => s.peerId === peerId)
+        if (stillPresent) return
+        const replacedName = this.setMatchSeatBotStatus(peerId, playerId, true)
+        if (replacedName) {
+          this.replacedPeers.set(peerId, playerId)
+          this.callbacks.onPeerReplacedByBot?.(replacedName)
+        }
+      }, this.deps.disconnectBotGraceMs)
+      this.disconnectTimers.set(peerId, timerId)
     }
   }
 
@@ -798,6 +894,7 @@ export class P2pRoomClient {
           if (!this.hostSession) {
             this.syncLobbyRoster()
           } else {
+            this.reconcileMatchPresence(present)
             this.emitSnapshot()
           }
         } else {
@@ -860,6 +957,7 @@ export class P2pRoomClient {
     this.presenceSeats = []
     this.lobbySeats = []
     this.seatAppearance.clear()
+    this.replacedPeers.clear()
     this.resetLobbyLounge()
     this.hostSession = null
     this.peerSession = null
@@ -893,6 +991,7 @@ export class P2pRoomClient {
     this.presenceSeats = []
     this.lobbySeats = []
     this.seatAppearance.clear()
+    this.replacedPeers.clear()
     this.resetLobbyLounge()
     this.hostSession = null
     this.peerSession = null
@@ -906,13 +1005,18 @@ export class P2pRoomClient {
     return true
   }
 
-  startMatch(botSeats: LocalSeat[], settings: Settings, seed: number): Game | null {
+  startMatch(
+    botSeats: LocalSeat[],
+    settings: Settings,
+    seed: number,
+    modeId: string = classicMode.id,
+  ): Game | null {
     if (!this.isHost || !this.rtcHost) return null
     const matchSeats = buildOnlineMatchSeats(this.presenceSeats, botSeats, this.seatAppearance)
     if (matchSeats.length < 2) return null
 
     const step = createGame({
-      modeId: classicMode.id,
+      modeId,
       board: classicBoard,
       decks: classicDecks,
       settings: resolveMatchSettings(settings, matchSeats.length),
@@ -927,6 +1031,9 @@ export class P2pRoomClient {
     })
 
     this.lobbySeats = matchSeats
+    this.replacedPeers.clear()
+    for (const id of this.disconnectTimers.values()) this.deps.clearTimeout(id)
+    this.disconnectTimers.clear()
     this.resetLobbyLounge()
     this.lastGame = step.game
     this.hostSession = new HostSession({
@@ -1090,6 +1197,9 @@ export class P2pRoomClient {
     }
     this.hostSession = null
     this.lastGame = null
+    this.replacedPeers.clear()
+    for (const id of this.disconnectTimers.values()) this.deps.clearTimeout(id)
+    this.disconnectTimers.clear()
     this.resetLobbyLounge()
     if (this.peerSession) {
       this.peerSession.game = null
@@ -1118,6 +1228,7 @@ export class P2pRoomClient {
     this.presenceSeats = []
     this.lobbySeats = []
     this.seatAppearance.clear()
+    this.replacedPeers.clear()
     this.resetLobbyLounge()
     this.hostPeerId = null
     this.status = 'idle'

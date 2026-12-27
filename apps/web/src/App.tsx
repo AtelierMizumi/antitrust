@@ -12,7 +12,15 @@ import { EnvironmentScene } from './components/EnvironmentScene'
 import { HistoryDrawer } from './components/HistoryDrawer'
 import { Lobby, type LobbyMode } from './components/Lobby'
 import type { SeatEmoteBurst, WarmupRollSnapshot } from './components/LobbyLounge'
-import { AuctionModal, DebtModal, GameOverModal, ManageModal } from './components/Modals'
+import {
+  AuctionModal,
+  AuctionResultModal,
+  type AuctionSummary,
+  DebtModal,
+  GameOverModal,
+  ManageModal,
+  PlayerAssetsModal,
+} from './components/Modals'
 import { SceneSwitcher } from './components/SceneSwitcher'
 import { UiIcon, type UiIconName } from './components/SvgIcons'
 import { TableSeats } from './components/TableSeats'
@@ -120,6 +128,8 @@ export function App() {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [selectedTile, setSelectedTile] = useState<TileIndex | null>(null)
   const [activeCard, setActiveCard] = useState<Card | null>(null)
+  const [auctionSummary, setAuctionSummary] = useState<AuctionSummary | null>(null)
+  const [inspectedPlayer, setInspectedPlayer] = useState<PlayerId | null>(null)
   const logSeq = useRef(0)
   const chatSeq = useRef(0)
   const reactionSeq = useRef(0)
@@ -359,6 +369,8 @@ export function App() {
     setDiceRoll(null)
     setRollChargePower(0)
     setActiveCard(null)
+    setAuctionSummary(null)
+    setInspectedPlayer(null)
     setManageOpen(false)
     setTradeOpen(false)
     setTradeTargetId(null)
@@ -455,6 +467,31 @@ export function App() {
         if (ev.type === 'gameEnded') {
           setEndReason(ev.reason)
         }
+        if (ev.type === 'auctionEnded') {
+          const prevAuction = openAuction(prevGame)
+          if (prevAuction) {
+            const responseMap = new Map<PlayerId, number | 'pass'>()
+            for (const id of prevAuction.eligible) {
+              const prevResp = prevAuction.responses[id]
+              if (prevResp !== undefined) responseMap.set(id, prevResp)
+            }
+            for (const e2 of events) {
+              if (e2.type === 'bid') responseMap.set(e2.player, e2.amount)
+            }
+            const wonEv = events.find((e2) => e2.type === 'auctionWon')
+            logSeq.current += 1
+            setAuctionSummary({
+              id: `ar-${logSeq.current}`,
+              tile: ev.tile,
+              winner: ev.winner,
+              winningBid: wonEv && wonEv.type === 'auctionWon' ? wonEv.amount : 0,
+              responses: prevAuction.eligible.map((id) => ({
+                player: id,
+                amount: responseMap.get(id) ?? 'pass',
+              })),
+            })
+          }
+        }
       }
 
       const sfx = soundForEvents(events)
@@ -500,6 +537,16 @@ export function App() {
             : t(lang, 'p2p.hostMigratedOther', { name: newHostName }),
         )
         const timerId = window.setTimeout(() => setMigrationNotice(null), 4500)
+        reactionTimers.current.push(timerId)
+      },
+      onPeerReplacedByBot: (name) => {
+        setMigrationNotice(t(lang, 'p2p.peerReplacedByBot', { name }))
+        const timerId = window.setTimeout(() => setMigrationNotice(null), 4500)
+        reactionTimers.current.push(timerId)
+      },
+      onPeerReclaimed: (name) => {
+        setMigrationNotice(t(lang, 'p2p.peerReclaimed', { name }))
+        const timerId = window.setTimeout(() => setMigrationNotice(null), 4000)
         reactionTimers.current.push(timerId)
       },
       onEvents: (events, prevGame, nextGame) => {
@@ -783,12 +830,12 @@ export function App() {
     clearLoungeState()
     resetMatchUiState()
     if (lobbyMode === 'online' && p2pSnap?.isHost && p2pRef.current) {
-      p2pRef.current.startMatch(seats, settings, seed)
+      p2pRef.current.startMatch(seats, settings, seed, modeId)
       return
     }
-    const { game: created } = startLocalGame(seats, settings, seed)
+    const { game: created } = startLocalGame(seats, settings, seed, modeId)
     setGame(created)
-  }, [lobbyMode, p2pSnap?.isHost, seats, settings, resetMatchUiState, clearLoungeState])
+  }, [lobbyMode, p2pSnap?.isHost, seats, settings, modeId, resetMatchUiState, clearLoungeState])
 
   const handleBackToLobby = useCallback(() => {
     if (p2pRoomActiveRef.current && p2pRef.current) {
@@ -937,6 +984,16 @@ export function App() {
     return () => window.clearInterval(interval)
     // Intentionally re-arm whenever gameSeq advances.
   }, [game, gameSeq, turnTimerSeconds, isOnline, p2pSnap?.isHost, activeCard, lang, runCommand])
+
+  // Auto-dismiss an unclosed card reveal modal if the turn index advances (e.g. online timeout).
+  const turnIndex = game?.state.turn.index ?? -1
+  const prevTurnIndexRef = useRef(turnIndex)
+  useEffect(() => {
+    if (prevTurnIndexRef.current !== turnIndex) {
+      prevTurnIndexRef.current = turnIndex
+      setActiveCard(null)
+    }
+  }, [turnIndex])
 
   // Notify player gently when it becomes their turn online.
   const prevActiveHumanRef = useRef<PlayerId | null>(null)
@@ -1204,6 +1261,7 @@ export function App() {
                 layout="strip"
                 canTradeWith={canQuickTradeWith}
                 onQuickTrade={handleQuickTrade}
+                onInspectPlayer={setInspectedPlayer}
               />
             </div>
           </div>
@@ -1222,6 +1280,7 @@ export function App() {
                 layout="rail"
                 canTradeWith={canQuickTradeWith}
                 onQuickTrade={handleQuickTrade}
+                onInspectPlayer={setInspectedPlayer}
               />
             </div>
           </aside>
@@ -1240,6 +1299,7 @@ export function App() {
                 layout="rail"
                 canTradeWith={canQuickTradeWith}
                 onQuickTrade={handleQuickTrade}
+                onInspectPlayer={setInspectedPlayer}
               />
             </div>
           </aside>
@@ -1358,7 +1418,11 @@ export function App() {
           lang={lang}
           activePlayer={activeHuman}
           canManage={activeHuman !== null && pendingFor(game, activeHuman)?.kind === 'manage'}
-          canLiquidate={activeHuman !== null && pendingFor(game, activeHuman)?.kind === 'debt'}
+          canLiquidate={
+            activeHuman !== null &&
+            (pendingFor(game, activeHuman)?.kind === 'debt' ||
+              pendingFor(game, activeHuman)?.kind === 'buy')
+          }
           onCommand={runCommand}
           onTradeTile={handleTradeTile}
           onClose={() => setSelectedTile(null)}
@@ -1390,6 +1454,7 @@ export function App() {
           game={game}
           player={activeHuman}
           lang={lang}
+          canBuildAndUnmortgage={pendingFor(game, activeHuman)?.kind === 'manage'}
           onCommand={runCommand}
           onClose={() => setManageOpen(false)}
         />
@@ -1436,7 +1501,28 @@ export function App() {
         />
       )}
 
-      {game && activeDebt && (
+      {game && auctionSummary && !activeAuction && (
+        <AuctionResultModal
+          key={auctionSummary.id}
+          game={game}
+          summary={auctionSummary}
+          lang={lang}
+          onClose={() => setAuctionSummary(null)}
+        />
+      )}
+
+      {game && inspectedPlayer !== null && (
+        <PlayerAssetsModal
+          game={game}
+          playerId={inspectedPlayer}
+          lang={lang}
+          canTrade={canQuickTradeWith(inspectedPlayer)}
+          onTrade={handleQuickTrade}
+          onClose={() => setInspectedPlayer(null)}
+        />
+      )}
+
+      {game && activeDebt && !activeCard && (
         <DebtModal game={game} debt={activeDebt} lang={lang} onCommand={runCommand} />
       )}
 
@@ -1445,6 +1531,7 @@ export function App() {
           card={activeCard}
           lang={lang}
           muted={muted}
+          secondsLeft={isOnline ? turnSecondsLeft : null}
           onClose={() => setActiveCard(null)}
         />
       )}

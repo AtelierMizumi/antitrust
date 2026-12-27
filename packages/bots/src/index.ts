@@ -1,4 +1,12 @@
-import { type Command, type Game, legalMoves, type Pending, type PlayerId } from '@antitrust/engine'
+import {
+  type Command,
+  type Game,
+  legalMoves,
+  type Pending,
+  type PlayerId,
+  type TradeBundle,
+  tradableTiles,
+} from '@antitrust/engine'
 import { computeSafetyReserve, expectedRentAhead } from './economy'
 import type { BotDifficulty } from './types'
 import {
@@ -7,12 +15,19 @@ import {
   chooseDebtAction,
   chooseJailAction,
   chooseManageAction,
+  chooseTradeProposal,
   chooseTradeResponse,
   evaluateTileValue,
 } from './valuation'
 
 export type { BotDifficulty }
-export { chooseTradeResponse, computeSafetyReserve, evaluateTileValue, expectedRentAhead }
+export {
+  chooseTradeProposal,
+  chooseTradeResponse,
+  computeSafetyReserve,
+  evaluateTileValue,
+  expectedRentAhead,
+}
 
 function findOpenAuction(
   game: Game,
@@ -37,6 +52,37 @@ function findPlayerPending(game: Game, player: PlayerId): Pending | null {
   return null
 }
 
+function isValidBundle(game: Game, ownerId: PlayerId, bundle: TradeBundle): boolean {
+  const owner = game.state.players[ownerId]
+  if (owner?.status !== 'active') return false
+  if (!Number.isInteger(bundle.cash) || bundle.cash < 0 || bundle.cash > owner.cash) return false
+  if (
+    !Number.isInteger(bundle.jailCards) ||
+    bundle.jailCards < 0 ||
+    bundle.jailCards > owner.jailCards
+  ) {
+    return false
+  }
+  const tradable = new Set(tradableTiles(game, ownerId))
+  const seen = new Set<number>()
+  for (const tile of bundle.tiles) {
+    if (seen.has(tile) || !tradable.has(tile)) return false
+    seen.add(tile)
+  }
+  return true
+}
+
+function isNonEmptyBundlePair(offer: TradeBundle, request: TradeBundle): boolean {
+  return (
+    offer.cash > 0 ||
+    offer.jailCards > 0 ||
+    offer.tiles.length > 0 ||
+    request.cash > 0 ||
+    request.jailCards > 0 ||
+    request.tiles.length > 0
+  )
+}
+
 function isLegalChoice(
   game: Game,
   player: PlayerId,
@@ -48,6 +94,20 @@ function isLegalChoice(
     const p = game.state.players[player]
     if (!auction || !p) return false
     return Number.isInteger(cmd.amount) && cmd.amount >= auction.minBid && cmd.amount <= p.cash
+  }
+
+  if (cmd.type === 'proposeTrade') {
+    const pend = findPlayerPending(game, player)
+    if (pend?.kind !== 'manage' || cmd.to === player) return false
+    if (!isNonEmptyBundlePair(cmd.offer, cmd.request)) return false
+    return isValidBundle(game, player, cmd.offer) && isValidBundle(game, cmd.to, cmd.request)
+  }
+
+  if (cmd.type === 'counterTrade') {
+    const pend = findPlayerPending(game, player)
+    if (pend?.kind !== 'trade' || pend.id !== cmd.tradeId || pend.to !== player) return false
+    if (!isNonEmptyBundlePair(cmd.offer, cmd.request)) return false
+    return isValidBundle(game, player, cmd.offer) && isValidBundle(game, pend.from, cmd.request)
   }
 
   return legal.some((m) => {

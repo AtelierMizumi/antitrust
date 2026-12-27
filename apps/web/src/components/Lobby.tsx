@@ -160,9 +160,10 @@ export function Lobby({
   const maxSeats = 30
   const nextSeatKey = useRef(seats.length)
   const [seatKeys, setSeatKeys] = useState<string[]>(() => seats.map((_, i) => `seat-${i}`))
-  const [onlineName, setOnlineName] = useState(
-    () => seats[0]?.name || t(lang, 'lobby.namePlaceholder'),
-  )
+  const [onlineName, setOnlineName] = useState(() => {
+    if (initialJoinCode.trim()) return t(lang, 'p2p.roleGuest')
+    return seats[0]?.name || t(lang, 'lobby.namePlaceholder')
+  })
   const [joinCode, setJoinCode] = useState(initialJoinCode)
   const [copied, setCopied] = useState(false)
   const [openPickerKey, setOpenPickerKey] = useState<string | null>(null)

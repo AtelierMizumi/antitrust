@@ -1,4 +1,11 @@
-import type { Command, Game, Pending, PlayerId, TileIndex } from '@antitrust/engine'
+import {
+  type Command,
+  type Game,
+  type Pending,
+  type PlayerId,
+  type TileIndex,
+  tradableTiles,
+} from '@antitrust/engine'
 import {
   boardStage,
   computeSafetyReserve,
@@ -376,6 +383,10 @@ export function chooseManageAction(
     if (best) return best
   }
 
+  // Proactive trade offer (at most once per turn via turnTrades) to complete a color group.
+  const proposal = chooseTradeProposal(game, player, difficulty)
+  if (proposal) return proposal
+
   // Never mortgage or sellHouses during manage to guarantee monotonic cash spend & zero oscillation.
   return { type: 'endTurn', player }
 }
@@ -631,9 +642,124 @@ export function chooseTradeResponse(
   }
 
   const accept = receivedValue >= givenValue * acceptMultiplier
-  return {
-    type: accept ? 'acceptTrade' : 'rejectTrade',
-    player,
-    tradeId: trade.id,
+  if (accept) {
+    return { type: 'acceptTrade', player, tradeId: trade.id }
   }
+
+  // Smart counter-offer on near-miss trades when our monopoly stays intact and chain is short.
+  const proposer = game.state.players[trade.from]
+  const turnTrades = game.state.turnTrades ?? 0
+  if (
+    difficulty !== 'easy' &&
+    brokenMonopolies === 0 &&
+    turnTrades < 2 &&
+    proposer?.status === 'active' &&
+    receivedValue >= givenValue * 0.62
+  ) {
+    const rawGap = Math.ceil(givenValue * acceptMultiplier - receivedValue)
+    const roundedGap = Math.max(10, Math.ceil(rawGap / 10) * 10)
+    const nextRequestCash = trade.offer.cash + roundedGap
+    if (nextRequestCash <= proposer.cash && roundedGap <= Math.round(givenValue * 0.65)) {
+      return {
+        type: 'counterTrade',
+        player,
+        tradeId: trade.id,
+        offer: {
+          cash: trade.request.cash,
+          tiles: [...trade.request.tiles],
+          jailCards: trade.request.jailCards,
+        },
+        request: {
+          cash: nextRequestCash,
+          tiles: [...trade.offer.tiles],
+          jailCards: trade.offer.jailCards,
+        },
+      }
+    }
+  }
+
+  return { type: 'rejectTrade', player, tradeId: trade.id }
+}
+
+/**
+ * Looks for one fair, strictly legal trade proposal that completes a color
+ * group for `player`. Capped by `state.turnTrades === 0` to prevent spam.
+ */
+export function chooseTradeProposal(
+  game: Game,
+  player: PlayerId,
+  difficulty: BotDifficulty,
+): Command | null {
+  if (difficulty === 'easy') return null
+  if ((game.state.turnTrades ?? 0) > 0) return null
+
+  const bot = game.state.players[player]
+  if (bot?.status !== 'active') return null
+
+  const reserve = computeSafetyReserve(game, player, difficulty)
+  const maxSpend = bot.cash - Math.round(reserve * 0.55)
+  const myTradable = new Set(tradableTiles(game, player))
+
+  for (const [groupId, meta] of Object.entries(game.board.groups)) {
+    if (meta.type !== 'property') continue
+    const own = groupOwnership(game.board, game.state, player, groupId)
+    if (
+      own.size < 2 ||
+      own.mine !== own.size - 1 ||
+      own.unowned !== 0 ||
+      own.opponents.size !== 1
+    ) {
+      continue
+    }
+
+    const indices = groupTiles(game.board, groupId)
+    const missing = indices.find((i) => game.state.tiles[i]?.owner !== player)
+    if (missing === undefined) continue
+
+    const targetId = game.state.tiles[missing]?.owner
+    if (targetId === null || targetId === undefined || targetId === player) continue
+    const target = game.state.players[targetId]
+    if (target?.status !== 'active') continue
+
+    const targetTradable = new Set(tradableTiles(game, targetId))
+    if (!targetTradable.has(missing)) continue
+
+    const targetVal = evaluateTileValue(game, targetId, missing, difficulty)
+    const offerCashRaw = Math.round((targetVal * (difficulty === 'hard' ? 1.1 : 1.2)) / 10) * 10
+    const offerCash = Math.max(10, offerCashRaw)
+
+    // Prefer a spare tradable tile that does not break our own monopoly, balanced with cash if needed.
+    const spareTile = [...myTradable].find((idx) => {
+      const t = game.board.tiles[idx]
+      if (!t || !isBuyable(t) || t.kind !== 'property') return false
+      if (t.group === groupId) return false
+      return !ownsWholeGroup(game.board, game.state, player, t.group)
+    })
+
+    if (spareTile !== undefined) {
+      const spareVal = evaluateTileValue(game, player, spareTile, difficulty)
+      const topUp = Math.max(0, Math.round((offerCash - spareVal) / 10) * 10)
+      if (topUp <= maxSpend && topUp <= bot.cash) {
+        return {
+          type: 'proposeTrade',
+          player,
+          to: targetId,
+          offer: { cash: topUp, tiles: [spareTile], jailCards: 0 },
+          request: { cash: 0, tiles: [missing], jailCards: 0 },
+        }
+      }
+    }
+
+    if (offerCash <= maxSpend && offerCash <= bot.cash) {
+      return {
+        type: 'proposeTrade',
+        player,
+        to: targetId,
+        offer: { cash: offerCash, tiles: [], jailCards: 0 },
+        request: { cash: 0, tiles: [missing], jailCards: 0 },
+      }
+    }
+  }
+
+  return null
 }

@@ -71,4 +71,9 @@ describe('localGame botMove integration', () => {
     expect(game.state.players[1]?.token).toBeTruthy()
     expect(game.state.players[1]?.color).toMatch(/^#[0-9A-Fa-f]{6}$/)
   })
+
+  it('forwards modeId (e.g. quick) into game.state.modeId', () => {
+    const { game } = startLocalGame(SEATS, classicMode.settings, 99, 'quick')
+    expect(game.state.modeId).toBe('quick')
+  })
 })

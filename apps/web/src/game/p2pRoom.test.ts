@@ -163,6 +163,30 @@ describe('p2pRoom pure helpers', () => {
     expect(resolveMatchSettings(classicMode.settings, 5).maxPlayers).toBe(5)
     expect(resolveMatchSettings(classicMode.settings, 35).maxPlayers).toBe(30)
   })
+
+  it('deduplicates identical human and bot names case-insensitively while preserving distinct names', () => {
+    const presence = [
+      { peerId: 'peer_host_1', name: 'Bạn', isHost: true, isBot: false, playerId: null },
+      { peerId: 'peer_guest_2', name: 'Bạn', isHost: false, isBot: false, playerId: null },
+      { peerId: 'peer_guest_3', name: 'bạn', isHost: false, isBot: false, playerId: null },
+      { peerId: 'peer_guest_4', name: 'An', isHost: false, isBot: false, playerId: null },
+    ]
+    const bots = [
+      { kind: 'bot' as const, name: 'Bot 1', difficulty: 'normal' as const },
+      { kind: 'bot' as const, name: 'Bot 1', difficulty: 'hard' as const },
+      { kind: 'bot' as const, name: 'Lan', difficulty: 'easy' as const },
+    ]
+    const merged = buildOnlineMatchSeats(presence, bots)
+    expect(merged.map((s) => s.name)).toEqual([
+      'Bạn',
+      'Bạn 2',
+      'bạn 3',
+      'An',
+      'Bot 1',
+      'Bot 1 2',
+      'Lan',
+    ])
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -799,6 +823,71 @@ describe('P2pRoomClient state machine', () => {
     expect(gg?.state.players[0]).toMatchObject({ token: 'tower', color: '#D97706' })
     expect(gg?.state.players[1]).toMatchObject({ token: 'ship', color: '#0F766E' })
 
+    guest.destroy()
+    host.destroy()
+  })
+
+  it('replaces a disconnected guest with a bot after grace, lets them reclaim on reconnect, and respects modeId', async () => {
+    const hub = new InMemoryHub()
+    const pool = createPairedRtcPool()
+
+    const makeDeps = (peerId: string): P2pRoomDeps => ({
+      origin: 'http://localhost:5173',
+      createSocket: () => hub.createSocket(),
+      rtcFactory: pool.rtcFactory,
+      fetchIce: async () => [],
+      getPeerId: () => peerId,
+      disconnectBotGraceMs: 20,
+      setTimeout: (fn, ms) => Number(globalThis.setTimeout(fn, ms)),
+      clearTimeout: (id) => globalThis.clearTimeout(id),
+      setInterval: () => 1,
+      clearInterval: () => {},
+    })
+
+    let hostGame: Game | null = null
+    const replaced: string[] = []
+    const reclaimed: string[] = []
+
+    const host = new P2pRoomClient(
+      {
+        onSnapshot: () => {},
+        onGameState: (g) => {
+          hostGame = g
+        },
+        onPeerReplacedByBot: (name) => replaced.push(name),
+        onPeerReclaimed: (name) => reclaimed.push(name),
+      },
+      makeDeps('peer_host_1'),
+    )
+    const guest = new P2pRoomClient({ onSnapshot: () => {} }, makeDeps('peer_guest_2'))
+
+    await host.createRoom('Host', 'DCG123')
+    await flush()
+    await guest.joinRoom('Lan', 'DCG123')
+    await flush()
+
+    host.startMatch([], classicMode.settings, 88, 'quick')
+    await flush()
+    expect((hostGame as Game | null)?.state.modeId).toBe('quick')
+    expect((hostGame as Game | null)?.state.players[1]?.isBot).toBe(false)
+
+    // Guest drops mid-match -> after 20ms grace, host hands seat to bot
+    guest.leaveRoom()
+    await new Promise((r) => globalThis.setTimeout(r, 60))
+    await flush()
+
+    expect(replaced).toEqual(['Lan'])
+    expect((hostGame as Game | null)?.state.players[1]?.isBot).toBe(true)
+
+    // Same guest rejoins -> host restores human control and invokes onPeerReclaimed
+    const guestBack = new P2pRoomClient({ onSnapshot: () => {} }, makeDeps('peer_guest_2'))
+    await guestBack.joinRoom('Lan', 'DCG123')
+    await flush()
+
+    expect(reclaimed).toEqual(['Lan'])
+    expect((hostGame as Game | null)?.state.players[1]?.isBot).toBe(false)
+
+    guestBack.destroy()
     guest.destroy()
     host.destroy()
   })

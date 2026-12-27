@@ -18,6 +18,7 @@ export function startLocalGame(
   seats: readonly Seat[],
   settings: Settings,
   seed: number,
+  modeId: string = classicMode.id,
 ): StartResult {
   const players = seats.map((seat, id) => ({
     id,
@@ -27,7 +28,7 @@ export function startLocalGame(
     ...(seat.color ? { color: seat.color } : {}),
   }))
   const step = createGame({
-    modeId: classicMode.id,
+    modeId,
     board: classicBoard,
     decks: classicDecks,
     settings: {
