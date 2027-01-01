@@ -372,6 +372,7 @@ const vi = {
   'p2p.errExists': 'Mã phòng này đã tồn tại.',
   'p2p.errFull': 'Phòng đã đầy (tối đa 30 người).',
   'p2p.errKicked': 'Bạn đã bị chủ bàn mời ra.',
+  'p2p.errPeerIdTaken': 'Không xác nhận được ghế cũ của bạn. Hãy mở link phòng ở một tab mới.',
   'p2p.errGeneric': 'Không thể kết nối phòng ({code}).',
 
   'log.started': 'Ván đấu bắt đầu',
@@ -895,6 +896,7 @@ const en: Record<TKey, string> = {
   'p2p.errExists': 'That room code is already taken.',
   'p2p.errFull': 'This room is full (max 30 players).',
   'p2p.errKicked': 'You were removed by the host.',
+  'p2p.errPeerIdTaken': 'Could not confirm your old seat. Open the room link in a new tab.',
   'p2p.errGeneric': 'Could not connect to room ({code}).',
 
   'log.started': 'The game begins',

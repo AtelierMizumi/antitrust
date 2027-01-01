@@ -5,6 +5,16 @@ const MAX_PEERS = 30
 const MAX_MESSAGE_CHARS = 65_536
 const RATE_WINDOW_MS = 10_000
 const MAX_MESSAGES_PER_WINDOW = 60
+/** How long an empty room remembers its peers, so a seat stays reserved across a full outage. */
+const EMPTY_ROOM_TTL_MS = 24 * 60 * 60 * 1000
+
+/** Persisted per peer id. `secret` is null for clients that sent none: that id can't be reused. */
+interface PeerClaim {
+  secret: string | null
+  kicked: boolean
+}
+
+const claimKey = (peerId: string): string => `peer:${peerId}`
 
 interface PeerAttachment {
   peerId: string
@@ -85,6 +95,50 @@ export class RoomSignalingDO extends DurableObject {
       if (p.info.joinOrder > max) max = p.info.joinOrder
     }
     return max + 1
+  }
+
+  /**
+   * Peer ids are public, so reusing one needs the secret it was first claimed with.
+   * Returns false after telling the socket why it was refused.
+   */
+  private async authorizePeer(
+    ws: WebSocket,
+    peerId: string,
+    secret: string | undefined,
+  ): Promise<boolean> {
+    const claim = await this.ctx.storage.get<PeerClaim>(claimKey(peerId))
+    const current = readAttachment(ws)
+    if (current) {
+      if (current.peerId === peerId) return true
+      sendError(ws, 'already_joined', 'this socket already has a peer id', false)
+      return false
+    }
+    if (claim && (claim.secret === null || claim.secret !== secret)) {
+      sendError(ws, 'peer_id_taken', 'peer id belongs to another client', true)
+      return false
+    }
+    if (claim?.kicked) {
+      sendError(ws, 'kicked', 'removed by host', true)
+      return false
+    }
+    return true
+  }
+
+  private async claimPeer(peerId: string, secret: string | undefined): Promise<void> {
+    const key = claimKey(peerId)
+    if (await this.ctx.storage.get<PeerClaim>(key)) return
+    await this.ctx.storage.put<PeerClaim>(key, { secret: secret ?? null, kicked: false })
+  }
+
+  private async scheduleCleanupIfEmpty(): Promise<void> {
+    if (this.getPeers().length > 0) return
+    await this.ctx.storage.setAlarm(Date.now() + EMPTY_ROOM_TTL_MS)
+  }
+
+  override async alarm(): Promise<void> {
+    // A populated room schedules a new alarm when its last peer leaves.
+    if (this.getPeers().length > 0) return
+    await this.ctx.storage.deleteAll()
   }
 
   private handlePeerRemoved(removed: PeerAttachment | null): void {
@@ -172,7 +226,8 @@ export class RoomSignalingDO extends DurableObject {
 
     switch (message.type) {
       case 'room:create': {
-        const { name, peerId } = message.payload
+        const { name, peerId, secret } = message.payload
+        if (!(await this.authorizePeer(ws, peerId, secret))) return
         const peers = this.getPeers()
         const existingSame = peers.find((p) => p.info.peerId === peerId)
         const existingHost = peers.find((p) => p.info.isHost && p.info.peerId !== peerId)
@@ -190,13 +245,15 @@ export class RoomSignalingDO extends DurableObject {
         const isHost = existingSame ? existingSame.info.isHost : true
         const joinOrder = this.nextJoinOrder(existingSame?.info)
         ws.serializeAttachment({ peerId, name, isHost, joinOrder } satisfies PeerAttachment)
+        await this.claimPeer(peerId, secret)
         sendJson(ws, makeMessage('room:joined', { peerId, isHost }))
         this.broadcastRoster()
         return
       }
 
       case 'room:join': {
-        const { name, peerId } = message.payload
+        const { name, peerId, secret } = message.payload
+        if (!(await this.authorizePeer(ws, peerId, secret))) return
         const peers = this.getPeers()
         const existingSame = peers.find((p) => p.info.peerId === peerId)
         const hasHost = peers.some((p) => p.info.isHost)
@@ -218,6 +275,7 @@ export class RoomSignalingDO extends DurableObject {
         }
 
         ws.serializeAttachment({ peerId, name, isHost, joinOrder } satisfies PeerAttachment)
+        await this.claimPeer(peerId, secret)
         sendJson(ws, makeMessage('room:joined', { peerId, isHost }))
         this.broadcastRoster()
         return
@@ -228,6 +286,7 @@ export class RoomSignalingDO extends DurableObject {
         ws.serializeAttachment(null)
         closeSafe(ws, 1000, 'left')
         this.handlePeerRemoved(removed)
+        await this.scheduleCleanupIfEmpty()
         return
       }
 
@@ -237,10 +296,14 @@ export class RoomSignalingDO extends DurableObject {
           sendError(ws, 'forbidden', 'only the host can kick peers', false)
           return
         }
-        const target = this.findPeer(message.payload.peerId)
-        if (!target || target.info.peerId === sender.peerId) {
-          return
+        const { peerId } = message.payload
+        if (peerId === sender.peerId) return
+        const claim = await this.ctx.storage.get<PeerClaim>(claimKey(peerId))
+        if (claim) {
+          await this.ctx.storage.put<PeerClaim>(claimKey(peerId), { ...claim, kicked: true })
         }
+        const target = this.findPeer(peerId)
+        if (!target) return
         target.ws.serializeAttachment(null)
         sendError(target.ws, 'kicked', 'removed by host', true)
         closeSafe(target.ws, 1000, 'kicked')
@@ -292,6 +355,7 @@ export class RoomSignalingDO extends DurableObject {
     const removed = readAttachment(ws)
     ws.serializeAttachment(null)
     this.handlePeerRemoved(removed)
+    await this.scheduleCleanupIfEmpty()
   }
 
   override async webSocketError(ws: WebSocket): Promise<void> {
@@ -299,5 +363,6 @@ export class RoomSignalingDO extends DurableObject {
     ws.serializeAttachment(null)
     closeSafe(ws, 1011, 'socket_error')
     this.handlePeerRemoved(removed)
+    await this.scheduleCleanupIfEmpty()
   }
 }

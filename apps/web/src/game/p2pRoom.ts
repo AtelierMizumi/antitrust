@@ -82,6 +82,9 @@ export function buildEdgeWsUrl(origin: string, code: string, edgeBase?: string):
   return `${wsBase}/rooms/${encodeURIComponent(code.trim().toUpperCase())}`
 }
 
+/** Matches the seat name limit in the net protocol schema. */
+const MAX_SEAT_NAME_LENGTH = 80
+
 function dedupeSeatName(raw: string, fallback: string, usedNames: Set<string>): string {
   const base = raw.trim() || fallback
   const lowerBase = base.toLowerCase()
@@ -89,11 +92,16 @@ function dedupeSeatName(raw: string, fallback: string, usedNames: Set<string>): 
     usedNames.add(lowerBase)
     return base
   }
+  // Peers reject a roster whose names exceed the protocol limit, so the suffix must fit inside it.
+  const withSuffix = (n: number): string => {
+    const suffix = ` ${n}`
+    return base.slice(0, MAX_SEAT_NAME_LENGTH - suffix.length) + suffix
+  }
   let n = 2
-  while (usedNames.has(`${base} ${n}`.toLowerCase())) {
+  while (usedNames.has(withSuffix(n).toLowerCase())) {
     n += 1
   }
-  const unique = `${base} ${n}`
+  const unique = withSuffix(n)
   usedNames.add(unique.toLowerCase())
   return unique
 }
@@ -211,6 +219,25 @@ export function getOrCreatePeerId(roomCode: string): string {
   }
 }
 
+function createPeerSecret(): string {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** Per-tab secret that lets this client, and nobody else, come back to its own peer id. */
+function getOrCreatePeerSecret(roomCode: string): string {
+  const key = `antitrust.peerSecret.${roomCode.toUpperCase()}`
+  try {
+    const existing = window.sessionStorage.getItem(key)
+    if (existing && /^[0-9a-f]{32}$/.test(existing)) return existing
+    const secret = createPeerSecret()
+    window.sessionStorage.setItem(key, secret)
+    return secret
+  } catch {
+    return createPeerSecret()
+  }
+}
+
 export async function fetchIceServers(edgeBase?: string): Promise<RtcIceServer[]> {
   const base = (edgeBase?.trim() || '').replace(/\/+$/, '')
   const url = `${base}/turn`
@@ -280,6 +307,7 @@ function getEdgeBase(): string | undefined {
 export class P2pRoomClient {
   private roomCode = ''
   private peerId = ''
+  private peerSecret = ''
   private displayName = ''
   private isHost = false
   private status: P2pStatus = 'idle'
@@ -784,9 +812,9 @@ export class P2pRoomClient {
     })
 
     if (mode === 'create') {
-      this.signaling.createRoom(this.displayName, this.peerId)
+      this.signaling.createRoom(this.displayName, this.peerId, this.peerSecret)
     } else {
-      this.signaling.joinRoom(this.displayName, this.peerId)
+      this.signaling.joinRoom(this.displayName, this.peerId, this.peerSecret)
     }
   }
 
@@ -978,6 +1006,7 @@ export class P2pRoomClient {
     this.roomCode = normalizeRoomCode(code ?? '') ?? generateRoomCode()
     this.displayName = name.trim() || 'Host'
     this.peerId = this.deps.getPeerId(this.roomCode)
+    this.peerSecret = getOrCreatePeerSecret(this.roomCode)
     this.isHost = true
     this.status = 'connecting'
     this.errorCode = null
@@ -1012,6 +1041,7 @@ export class P2pRoomClient {
     this.roomCode = code
     this.displayName = name.trim() || 'Guest'
     this.peerId = this.deps.getPeerId(this.roomCode)
+    this.peerSecret = getOrCreatePeerSecret(this.roomCode)
     this.isHost = false
     this.status = 'connecting'
     this.errorCode = null

@@ -1,4 +1,4 @@
-import { SELF } from 'cloudflare:test'
+import { env, runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare:test'
 import {
   decodeMessage,
   encodeMessage,
@@ -457,5 +457,158 @@ describe('antitrust edge signaling worker', () => {
     })
     expect(notFound.status).toBe(404)
     expect(await notFound.json()).toEqual({ error: 'not_found' })
+  })
+})
+
+describe('peer identity', () => {
+  const HOST_SECRET = 'host-secret-0123456789'
+  const GUEST_SECRET = 'guest-secret-0123456789'
+  const WRONG_SECRET = 'wrong-secret-0123456789'
+
+  async function enter(
+    code: string,
+    type: 'room:create' | 'room:join',
+    peerId: string,
+    secret?: string,
+  ) {
+    const ws = await openRoomSocket(code)
+    const read = createReader(ws)
+    ws.send(encodeMessage(makeMessage(type, { name: peerId, peerId, secret })))
+    return { ws, read, first: await read.next() }
+  }
+
+  function expectFatal(msg: Message, code: string): void {
+    expect(msg).toMatchObject({ type: 'error', payload: { code, fatal: true } })
+  }
+
+  it('refuses a connected peer id without its secret and leaves the owner connected', async () => {
+    const host = await enter('SEC001', 'room:create', 'peer_host_1', HOST_SECRET)
+    const guest = await enter('SEC001', 'room:join', 'peer_guest_2', GUEST_SECRET)
+
+    for (const secret of [WRONG_SECRET, undefined]) {
+      expectFatal(
+        (await enter('SEC001', 'room:join', 'peer_guest_2', secret)).first,
+        'peer_id_taken',
+      )
+      expectFatal(
+        (await enter('SEC001', 'room:join', 'peer_host_1', secret)).first,
+        'peer_id_taken',
+      )
+      expectFatal(
+        (await enter('SEC001', 'room:create', 'peer_host_1', secret)).first,
+        'peer_id_taken',
+      )
+    }
+
+    await guest.read.next() // roster from the guest's own join
+    guest.ws.send(encodeMessage(makeMessage('ping', { ts: 7 })))
+    expect(await guest.read.next()).toEqual(makeMessage('pong', { ts: 7 }))
+    host.ws.close()
+    guest.ws.close()
+  })
+
+  it('keeps a departed peer id reserved for its owner', async () => {
+    const host = await enter('SEC002', 'room:create', 'peer_host_1', HOST_SECRET)
+    const guest = await enter('SEC002', 'room:join', 'peer_guest_2', GUEST_SECRET)
+    const closed = waitForClose(guest.ws)
+    guest.ws.send(encodeMessage(makeMessage('room:leave', {})))
+    await closed
+
+    expectFatal(
+      (await enter('SEC002', 'room:join', 'peer_guest_2', WRONG_SECRET)).first,
+      'peer_id_taken',
+    )
+    const back = await enter('SEC002', 'room:join', 'peer_guest_2', GUEST_SECRET)
+    expect(back.first).toEqual(
+      makeMessage('room:joined', { peerId: 'peer_guest_2', isHost: false }),
+    )
+    host.ws.close()
+    back.ws.close()
+  })
+
+  it('lets the owner replace its own stale socket and keep the host role', async () => {
+    const host = await enter('SEC003', 'room:create', 'peer_host_1', HOST_SECRET)
+    const again = await enter('SEC003', 'room:create', 'peer_host_1', HOST_SECRET)
+    expect(again.first).toEqual(makeMessage('room:joined', { peerId: 'peer_host_1', isHost: true }))
+    host.ws.close()
+    again.ws.close()
+  })
+
+  it('never reclaims a peer id that was first used without a secret', async () => {
+    const host = await enter('SEC004', 'room:create', 'peer_host_1', HOST_SECRET)
+    const old = await enter('SEC004', 'room:join', 'peer_old_2')
+    expect(old.first.type).toBe('room:joined')
+    expectFatal((await enter('SEC004', 'room:join', 'peer_old_2')).first, 'peer_id_taken')
+    expectFatal(
+      (await enter('SEC004', 'room:join', 'peer_old_2', WRONG_SECRET)).first,
+      'peer_id_taken',
+    )
+    host.ws.close()
+    old.ws.close()
+  })
+
+  it('keeps a kicked peer out, also when the kick lands while it is offline', async () => {
+    const host = await enter('SEC005', 'room:create', 'peer_host_1', HOST_SECRET)
+    const online = await enter('SEC005', 'room:join', 'peer_guest_2', GUEST_SECRET)
+    const offline = await enter('SEC005', 'room:join', 'peer_guest_3', GUEST_SECRET)
+    const offlineClosed = waitForClose(offline.ws)
+    offline.ws.send(encodeMessage(makeMessage('room:leave', {})))
+    await offlineClosed
+
+    const onlineClosed = waitForClose(online.ws)
+    host.ws.send(encodeMessage(makeMessage('room:kick', { peerId: 'peer_guest_3' })))
+    host.ws.send(encodeMessage(makeMessage('room:kick', { peerId: 'peer_guest_2' })))
+    await onlineClosed
+
+    for (const peerId of ['peer_guest_2', 'peer_guest_3']) {
+      expectFatal((await enter('SEC005', 'room:join', peerId, GUEST_SECRET)).first, 'kicked')
+    }
+    host.ws.close()
+  })
+
+  it('does not let one socket switch to another peer id', async () => {
+    const host = await enter('SEC006', 'room:create', 'peer_host_1', HOST_SECRET)
+    await host.read.next()
+    host.ws.send(
+      encodeMessage(
+        makeMessage('room:join', { name: 'X', peerId: 'peer_other_2', secret: WRONG_SECRET }),
+      ),
+    )
+    expect(await host.read.next()).toMatchObject({
+      type: 'error',
+      payload: { code: 'already_joined', fatal: false },
+    })
+    host.ws.close()
+  })
+
+  it('never sends a secret to anyone', async () => {
+    const host = await enter('SEC007', 'room:create', 'peer_host_1', HOST_SECRET)
+    const guest = await enter('SEC007', 'room:join', 'peer_guest_2', GUEST_SECRET)
+    const seen = [host.first, await host.read.next(), await host.read.next()]
+    seen.push(guest.first, await guest.read.next())
+    expect(JSON.stringify(seen)).not.toContain('secret')
+    host.ws.close()
+    guest.ws.close()
+  })
+
+  it('forgets reservations once the room has been empty past the cleanup alarm', async () => {
+    const rooms = (env as unknown as Env).ROOMS
+    const stub = rooms.get(rooms.idFromName('SEC008'))
+    const host = await enter('SEC008', 'room:create', 'peer_host_1', HOST_SECRET)
+
+    await runInDurableObject(stub, (_room, state) => state.storage.setAlarm(Date.now() + 60_000))
+    await runDurableObjectAlarm(stub)
+    expectFatal(
+      (await enter('SEC008', 'room:join', 'peer_host_1', WRONG_SECRET)).first,
+      'peer_id_taken',
+    )
+
+    const closed = waitForClose(host.ws)
+    host.ws.send(encodeMessage(makeMessage('room:leave', {})))
+    await closed
+    expect(await runDurableObjectAlarm(stub)).toBe(true)
+    const fresh = await enter('SEC008', 'room:create', 'peer_host_1', WRONG_SECRET)
+    expect(fresh.first.type).toBe('room:joined')
+    fresh.ws.close()
   })
 })

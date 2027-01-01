@@ -21,6 +21,12 @@ export type PlayerIdSchema = z.infer<typeof PlayerIdSchema>
 /** Peer identifiers are client-generated and validated by the edge room. */
 export const PeerIdSchema = z.string().regex(/^[A-Za-z0-9_-]{4,64}$/)
 
+/**
+ * Proves ownership of a peer id to the edge room. Peer ids are public (they are in every roster);
+ * the secret goes client → edge only and must never be relayed or logged.
+ */
+export const PeerSecretSchema = z.string().regex(/^[A-Za-z0-9_-]{16,128}$/)
+
 export const TokenIdSchema = z.string().min(1).max(32)
 export const HexColorSchema = z.string().regex(/^#[0-9A-Fa-f]{6}$/)
 
@@ -451,11 +457,19 @@ export function iceCandidateSignal(
 
 const RoomCreateSchema = envelope(
   'room:create',
-  z.object({ name: z.string().min(1).max(80), peerId: PeerIdSchema }),
+  z.object({
+    name: z.string().min(1).max(80),
+    peerId: PeerIdSchema,
+    secret: PeerSecretSchema.optional(),
+  }),
 )
 const RoomJoinSchema = envelope(
   'room:join',
-  z.object({ name: z.string().min(1).max(80), peerId: PeerIdSchema }),
+  z.object({
+    name: z.string().min(1).max(80),
+    peerId: PeerIdSchema,
+    secret: PeerSecretSchema.optional(),
+  }),
 )
 const RoomLeaveSchema = envelope('room:leave', z.object({}))
 const RoomLobbySchema = envelope('room:lobby', z.object({}))

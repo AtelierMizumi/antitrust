@@ -76,6 +76,8 @@ function p2pErrorText(lang: Lang, code: string | null): string | null {
       return t(lang, 'p2p.errFull')
     case 'kicked':
       return t(lang, 'p2p.errKicked')
+    case 'peer_id_taken':
+      return t(lang, 'p2p.errPeerIdTaken')
     default:
       return t(lang, 'p2p.errGeneric', { code })
   }

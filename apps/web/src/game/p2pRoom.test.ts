@@ -1122,3 +1122,65 @@ describe('P2pRoomClient state machine', () => {
     host.destroy()
   })
 })
+
+describe('buildOnlineMatchSeats name limits', () => {
+  it('keeps de-duplicated names unique and within the 80 character protocol limit', () => {
+    const long = 'A'.repeat(80)
+    const presence = ['p1', 'p2', 'p3'].map((peerId, i) => ({
+      peerId,
+      name: long,
+      isHost: i === 0,
+      isBot: false,
+      playerId: null,
+    }))
+    const names = buildOnlineMatchSeats(presence, []).map((seat) => seat.name)
+    expect(names).toEqual([long, `${'A'.repeat(78)} 2`, `${'A'.repeat(78)} 3`])
+  })
+})
+
+describe('peer secret', () => {
+  it('sends the same secret on join and on every reconnect, and a different one per tab', async () => {
+    const hub = new InMemoryHub()
+    const sent: Array<{ peerId: string; secret?: string }> = []
+    const original = hub.handleClientMessage.bind(hub)
+    hub.handleClientMessage = (sender, msg) => {
+      if (msg.type === 'room:create' || msg.type === 'room:join') sent.push(msg.payload)
+      original(sender, msg)
+    }
+    const sockets: HubSocket[] = []
+    const retries: Array<() => void> = []
+    const open = (peerId: string) =>
+      new P2pRoomClient(
+        { onSnapshot: () => {} },
+        {
+          createSocket: () => {
+            const s = hub.createSocket()
+            sockets.push(s)
+            return s
+          },
+          getPeerId: () => peerId,
+          fetchIce: async () => [],
+          setTimeout: (fn: () => void) => {
+            retries.push(fn)
+            return retries.length as never
+          },
+        },
+      )
+    const host = open('peer_host_1')
+    await host.createRoom('Host', 'ROOM12')
+    const other = open('peer_other_2')
+    await other.createRoom('Other', 'ROOM34')
+    await flush()
+    sockets[0]?.close()
+    for (const retry of retries.splice(0)) retry()
+    await flush()
+
+    const mine = sent.filter((p) => p.peerId === 'peer_host_1').map((p) => p.secret)
+    expect(mine).toHaveLength(2)
+    expect(mine[0]).toMatch(/^[0-9a-f]{32}$/)
+    expect(mine[1]).toBe(mine[0])
+    expect(sent.find((p) => p.peerId === 'peer_other_2')?.secret).not.toBe(mine[0])
+    host.destroy()
+    other.destroy()
+  })
+})
