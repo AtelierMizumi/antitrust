@@ -1,7 +1,6 @@
 import type { Game, PlayerId, TileIndex } from '@antitrust/engine'
 import { useEffect, useRef, useState } from 'react'
-import { tileCenter, tilePos, tokenOffset } from '../game/board'
-import type { LogEntry } from '../game/eventText'
+import { boardGridSize, tileCenter, tilePos, tokenOffset } from '../game/board'
 import { formatMoney } from '../game/money'
 import { rentDue } from '../game/rent'
 import { playSound } from '../game/sound'
@@ -15,18 +14,17 @@ export interface MoveAnimation {
   from: TileIndex
   to: TileIndex
   direct: boolean
+  salary: boolean
+  forward: boolean
   seq: number
 }
 
 interface BoardProps {
   game: Game
   lang: Lang
-  banner: LogEntry | null
-  logCount: number
   diceKey: number
   lastMoved: MoveAnimation | null
   muted: boolean
-  onOpenHistory: () => void
   onSelectTile: (tileIndex: TileIndex) => void
 }
 
@@ -58,17 +56,7 @@ function tileIcon(kind: string, deck?: 'luck' | 'market') {
   }
 }
 
-export function Board({
-  game,
-  lang,
-  banner,
-  logCount,
-  diceKey,
-  lastMoved,
-  muted,
-  onOpenHistory,
-  onSelectTile,
-}: BoardProps) {
+export function Board({ game, lang, diceKey, lastMoved, muted, onSelectTile }: BoardProps) {
   const [displayPos, setDisplayPos] = useState<Record<PlayerId, TileIndex>>(() => {
     const map: Record<PlayerId, TileIndex> = {}
     for (const p of game.state.players) map[p.id] = p.pos
@@ -118,6 +106,7 @@ export function Board({
       ? []
       : computeHopPath(lastMoved.from, lastMoved.to, game.board.tiles.length, {
           direct: lastMoved.direct,
+          forward: lastMoved.forward,
         })
 
     if (path.length === 0) {
@@ -171,12 +160,20 @@ export function Board({
 
   const lastRoll = game.state.lastRoll
   const turnPlayer = game.state.players[game.state.turn.player]
+  const tileCount = game.board.tiles.length
+  const gridSize = boardGridSize(tileCount)
 
   return (
-    <div className="oak-frame relative mx-auto aspect-square w-full max-w-[min(700px,calc(100dvh-172px))] select-none rounded-[22px] p-1.5 sm:p-2.5">
-      <div className="grid h-full w-full grid-cols-[repeat(11,minmax(0,1fr))] grid-rows-[repeat(11,minmax(0,1fr))] gap-[1.5px] rounded-xl bg-oak-dark/55 p-[2px] sm:gap-[2px]">
+    <div className="oak-frame relative mx-auto aspect-square w-full select-none rounded-[22px] p-1.5 sm:p-2.5">
+      <div
+        className="grid h-full w-full gap-[1.5px] rounded-xl bg-oak-dark/55 p-[2px] sm:gap-[2px]"
+        style={{
+          gridTemplateColumns: `repeat(${gridSize}, minmax(0, 1fr))`,
+          gridTemplateRows: `repeat(${gridSize}, minmax(0, 1fr))`,
+        }}
+      >
         {game.board.tiles.map((tile, i) => {
-          const pos = tilePos(i)
+          const pos = tilePos(i, tileCount)
           const st = game.state.tiles[i]
           const owner =
             st?.owner !== null && st?.owner !== undefined ? game.state.players[st.owner] : undefined
@@ -263,7 +260,7 @@ export function Board({
         {/* Recessed Classic Felt center area */}
         <div
           className="felt-mat relative flex flex-col items-center justify-between gap-2 overflow-hidden rounded-xl border border-ink/60 p-2.5 text-center sm:gap-3 sm:p-4"
-          style={{ gridRow: '2 / 11', gridColumn: '2 / 11' }}
+          style={{ gridRow: `2 / ${gridSize}`, gridColumn: `2 / ${gridSize}` }}
         >
           {/* Decorative stitched inner corner border */}
           <div
@@ -272,12 +269,12 @@ export function Board({
           />
 
           <div className="relative z-10 flex flex-col items-center gap-1">
-            <h2 className="font-display text-base font-extrabold tracking-tight text-paper drop-shadow-[0_2px_0_rgba(15,29,23,0.6)] sm:text-2xl">
+            <h2 className="font-display text-base font-extrabold tracking-tight text-paper drop-shadow-sm sm:text-2xl">
               {pickText(game.board.name, lang)}
             </h2>
             <div className="flex flex-wrap items-center justify-center gap-1.5">
               {turnPlayer && game.state.winner === null && (
-                <div className="inline-flex items-center gap-1.5 rounded-full border border-ink/60 bg-paper px-2.5 py-0.5 text-[11px] font-bold text-ink shadow-[0_2px_0_rgba(15,29,23,0.45)] sm:text-xs">
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-ink/60 bg-paper px-2.5 py-0.5 text-[11px] font-bold text-ink shadow-sm sm:text-xs">
                   <PawnSvg token={turnPlayer.token} color={turnPlayer.color} size={16} />
                   <span className="font-display">
                     {t(lang, 'log.turnStarted', { name: turnPlayer.name })}
@@ -285,7 +282,7 @@ export function Board({
                 </div>
               )}
               {game.state.settings.freeParkingJackpot && (
-                <span className="tnum inline-flex items-center gap-1 rounded-full border border-ink/60 bg-gold-bright px-2.5 py-0.5 text-[11px] font-extrabold text-ink shadow-[0_2px_0_rgba(15,29,23,0.45)] sm:text-xs">
+                <span className="tnum inline-flex items-center gap-1 rounded-full border border-ink/60 bg-gold-bright px-2.5 py-0.5 text-[11px] font-extrabold text-ink shadow-sm sm:text-xs">
                   <UiIcon name="coin" className="h-3.5 w-3.5" />
                   {t(lang, 'board.pot', { amount: formatMoney(game.state.pot, lang) })}
                 </span>
@@ -318,34 +315,6 @@ export function Board({
               {t(lang, 'deed.clickHint')}
             </span>
           </div>
-
-          {/* Compact Event Banner + History Toggle */}
-          <div className="relative z-10 flex w-full flex-col items-center gap-1.5 sm:flex-row sm:items-stretch sm:justify-center">
-            <div
-              key={banner?.id ?? 'empty'}
-              className="banner-in flex min-w-0 flex-1 items-center gap-2 rounded-xl border-2 border-ink bg-paper px-2.5 py-1.5 text-left text-[11px] font-semibold text-ink shadow-[0_3px_0_rgba(15,29,23,0.45)] sm:max-w-[340px] sm:text-xs"
-            >
-              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-ink/25 bg-paper-warm text-felt">
-                <UiIcon name={banner?.icon ?? 'info'} className="h-3.5 w-3.5" />
-              </span>
-              <span className="line-clamp-2 leading-tight">
-                {banner ? banner.text : t(lang, 'log.started')}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenHistory}
-              className="btn-tactile btn-tactile-neutral inline-flex shrink-0 items-center justify-center gap-1 px-2.5 py-1 text-[11px] sm:text-xs"
-            >
-              <UiIcon name="history" className="h-3.5 w-3.5" />
-              <span>{t(lang, 'history.open')}</span>
-              {logCount > 0 && (
-                <span className="tnum rounded-full bg-felt px-1.5 py-[1px] text-[10px] font-extrabold text-paper">
-                  {logCount}
-                </span>
-              )}
-            </button>
-          </div>
         </div>
       </div>
 
@@ -356,7 +325,7 @@ export function Board({
           const pos = displayPos[p.id] ?? p.pos
           const stack = tokensByTile.get(pos) ?? []
           const idx = stack.indexOf(p.id)
-          const center = tileCenter(pos)
+          const center = tileCenter(pos, tileCount)
           const offset = tokenOffset(Math.max(idx, 0))
           const isHopping = hoppingPlayer === p.id
           return (

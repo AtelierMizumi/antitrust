@@ -392,7 +392,7 @@ export function EnvironmentScene({ environment }: { environment: EnvironmentId }
           opacity="0.45"
         />
         {/* Soft Turtle Tower (Tháp Rùa) silhouette */}
-        <g transform="translate(362 126)" opacity="0.42" fill="#2B4A3E">
+        <g transform="translate(362 126)" opacity="0.42" fill="#123C8C">
           <ellipse cx="33" cy="60" rx="54" ry="12" fill="#9BC497" />
           <rect x="17" y="42" width="32" height="18" rx="2" />
           <rect x="21" y="29" width="24" height="14" rx="2" />

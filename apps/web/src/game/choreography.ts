@@ -1,5 +1,6 @@
 import type { Board, Card } from '@antitrust/content'
 import type { Game, GameEvent, PlayerId, TileIndex } from '@antitrust/engine'
+import { throwDurationSec } from './diceTiming'
 import { computeMoveDurationMs } from './tokenPath'
 
 export const BOT_CARD_BEAT_MS = 550
@@ -47,13 +48,19 @@ export interface ChoreographyOptions {
   reducedMotion: boolean
 }
 
-/**
- * Matches the dice settle curve in `scene/dicePhysics.ts` so the pawn begins
- * hopping right as the physical dice come to rest inside the tray.
- */
+/** Beat after the dice stop, long enough to read the total before the pawn leaves. */
+export const DICE_READ_BEAT_MS = 360
+
 export function diceSettleDurationMs(power: number): number {
-  const p = Math.max(0.15, Math.min(1, power))
-  return Math.round((0.95 + p * 0.45 + 0.08) * 1000 * 0.85)
+  return Math.round(throwDurationSec(power) * 1000) + DICE_READ_BEAT_MS
+}
+
+/** What the table needs to know about a move beyond its two ends. */
+export function moveCue(events: readonly GameEvent[]): { salary: boolean; forward: boolean } {
+  return {
+    salary: events.some((e) => e.type === 'cash' && e.reason === 'salary'),
+    forward: events.some((e) => e.type === 'moved' && e.passedGo),
+  }
 }
 
 function findJailTile(board: Board, fallback: TileIndex): TileIndex {
@@ -155,7 +162,7 @@ export function planChoreography(
           events: moveEvents,
           waitMs: opts.reducedMotion
             ? 0
-            : computeMoveDurationMs(ev.from, ev.to, boardSize, { direct: false }),
+            : computeMoveDurationMs(ev.from, ev.to, boardSize, { forward: ev.passedGo }),
         })
         break
       }

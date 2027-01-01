@@ -124,7 +124,7 @@ export function TableSeats({
         return (
           <div
             key={p.id}
-            className={`relative rounded-2xl border-2 border-ink bg-paper px-3 py-2.5 shadow-[0_3px_0_#b59268] transition ${
+            className={`relative rounded-2xl border border-line bg-paper px-3 py-2.5 shadow-sm transition ${
               layout === 'strip' ? 'min-w-[172px] shrink-0' : 'w-full'
             } ${isTurn ? 'turn-pulse border-coral-dark' : ''} ${
               p.status === 'bankrupt' ? 'opacity-50 grayscale-[0.4]' : ''
@@ -142,7 +142,7 @@ export function TableSeats({
               <span
                 key={delta.id}
                 aria-hidden="true"
-                className={`cash-float tnum pointer-events-none absolute -top-2.5 right-2.5 z-30 rounded-full border-2 border-ink px-2 py-0.5 text-xs font-extrabold shadow-[0_2px_0_#1f2933] ${
+                className={`cash-float tnum pointer-events-none absolute -top-2.5 right-2.5 z-30 rounded-full border border-line px-2 py-0.5 text-xs font-extrabold shadow-sm ${
                   delta.amount > 0 ? 'bg-cash-light text-ink' : 'bg-debt text-white'
                 }`}
               >

@@ -1,6 +1,7 @@
-import type { Creditor, Game, GameEvent, PlayerId } from '@antitrust/engine'
+import type { Creditor, Game, GameEvent, PlayerId, TileIndex } from '@antitrust/engine'
 import type { Lang } from '../i18n'
 import { pickText, t } from '../i18n'
+import { openAuction } from './deriveMoves'
 import { formatMoney } from './money'
 
 /** Icons for the event-log feed, all mapped to inline SVG components. */
@@ -43,6 +44,52 @@ function deckLabel(lang: Lang, deck: 'luck' | 'market'): string {
   return t(lang, deck === 'luck' ? 'card.luck' : 'card.market')
 }
 
+export interface AuctionReveal {
+  tile: TileIndex
+  responses: Array<{ player: PlayerId; amount: number | 'pass' }>
+}
+
+/** Every sealed answer, once these events close the auction; null while it is still open. */
+export function auctionResponses(
+  prevGame: Game,
+  events: readonly GameEvent[],
+): AuctionReveal | null {
+  const ended = events.find((e) => e.type === 'auctionEnded')
+  const auction = openAuction(prevGame)
+  if (ended?.type !== 'auctionEnded' || !auction) return null
+  const last = new Map(
+    events.flatMap((e) => (e.type === 'bid' ? [[e.player, e.amount] as const] : [])),
+  )
+  return {
+    tile: ended.tile,
+    responses: auction.eligible.map((player) => ({
+      player,
+      amount: last.get(player) ?? auction.responses[player] ?? 'pass',
+    })),
+  }
+}
+
+export function renderBidReveal(
+  game: Game,
+  reveal: AuctionReveal,
+  lang: Lang,
+): Omit<LogEntry, 'id'> {
+  const bids = reveal.responses
+    .map(({ player, amount }) =>
+      amount === 'pass'
+        ? t(lang, 'log.pass', { name: playerName(game, lang, player) })
+        : t(lang, 'log.bid', {
+            name: playerName(game, lang, player),
+            amount: formatMoney(amount, lang),
+          }),
+    )
+    .join(' · ')
+  return {
+    icon: 'gavel',
+    text: t(lang, 'log.bidReveal', { tile: tileName(game, lang, reveal.tile), bids }),
+  }
+}
+
 /** Human-readable line per engine event; unknown events render as info. */
 export function renderEvent(game: Game, event: GameEvent, lang: Lang): Omit<LogEntry, 'id'> {
   const name = (id: PlayerId) => playerName(game, lang, id)
@@ -82,6 +129,16 @@ export function renderEvent(game: Game, event: GameEvent, lang: Lang): Omit<LogE
         icon: 'gavel',
         text: t(lang, event.via === 'auction' ? 'log.boughtAuction' : 'log.bought', {
           name: name(event.player),
+          tile: tile(event.tile),
+          amount: money(event.price),
+        }),
+      }
+    case 'boughtOut':
+      return {
+        icon: 'gavel',
+        text: t(lang, 'log.boughtOut', {
+          buyer: name(event.buyer),
+          seller: name(event.seller),
           tile: tile(event.tile),
           amount: money(event.price),
         }),
@@ -151,12 +208,8 @@ export function renderEvent(game: Game, event: GameEvent, lang: Lang): Omit<LogE
         text: t(lang, 'log.auctionStarted', { tile: tile(event.tile), n: event.eligible.length }),
       }
     case 'bid':
-      return event.amount === 'pass'
-        ? { icon: 'gavel', text: t(lang, 'log.pass', { name: name(event.player) }) }
-        : {
-            icon: 'gavel',
-            text: t(lang, 'log.bid', { name: name(event.player), amount: money(event.amount) }),
-          }
+      // Sealed: neither the price nor a pass may show before everyone has answered.
+      return { icon: 'gavel', text: t(lang, 'log.bidSealed', { name: name(event.player) }) }
     case 'auctionWon':
       return {
         icon: 'gavel',

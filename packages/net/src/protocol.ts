@@ -89,6 +89,14 @@ const PendingSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     id: z.number().int(),
+    kind: z.literal('buyout'),
+    player: PlayerIdSchema,
+    owner: PlayerIdSchema,
+    tile: z.number().int().nonnegative(),
+    price: z.number().int(),
+  }),
+  z.object({
+    id: z.number().int(),
     kind: z.literal('auction'),
     tile: z.number().int().nonnegative(),
     minBid: z.number().int(),
@@ -125,6 +133,7 @@ const RawGameStateSchema = z.looseObject({
   players: z.array(PlayerStateSchema),
   tiles: z.array(TileStateSchema),
   turn: z.object({ player: PlayerIdSchema, index: z.number().int().nonnegative() }),
+  turnOrder: z.array(PlayerIdSchema).optional(),
   pending: z.array(PendingSchema),
   resume: z.object({ player: PlayerIdSchema, moveBy: z.number().int() }).nullable(),
   decks: z.object({ luck: z.array(z.number().int()), market: z.array(z.number().int()) }),
@@ -147,6 +156,8 @@ export const CommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('roll'), player: PlayerIdSchema }),
   z.object({ type: z.literal('buy'), player: PlayerIdSchema }),
   z.object({ type: z.literal('decline'), player: PlayerIdSchema }),
+  z.object({ type: z.literal('buyout'), player: PlayerIdSchema }),
+  z.object({ type: z.literal('declineBuyout'), player: PlayerIdSchema }),
   z.object({ type: z.literal('bid'), player: PlayerIdSchema, amount: z.number().int() }),
   z.object({ type: z.literal('pass'), player: PlayerIdSchema }),
   z.object({ type: z.literal('payJailFine'), player: PlayerIdSchema }),
@@ -208,6 +219,7 @@ export const CommandSchema = z.discriminatedUnion('type', [
 const CashReasonSchema = z.enum([
   'salary',
   'buy',
+  'buyout',
   'auction',
   'rent',
   'tax',
@@ -220,6 +232,7 @@ const CashReasonSchema = z.enum([
   'sell',
   'transfer',
   'trade',
+  'bonus',
 ])
 
 export const GameEventSchema = z.discriminatedUnion('type', [
@@ -250,6 +263,13 @@ export const GameEventSchema = z.discriminatedUnion('type', [
     tile: z.number().int().nonnegative(),
     price: z.number().int(),
     via: z.enum(['buy', 'auction']),
+  }),
+  z.object({
+    type: z.literal('boughtOut'),
+    buyer: PlayerIdSchema,
+    seller: PlayerIdSchema,
+    tile: z.number().int().nonnegative(),
+    price: z.number().int(),
   }),
   z.object({
     type: z.literal('rentPaid'),
@@ -338,7 +358,7 @@ export const GameEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('gameEnded'),
     winner: PlayerIdSchema,
-    reason: z.enum(['lastStanding', 'turnLimit', 'bankruptcyLimit']),
+    reason: z.enum(['lastStanding', 'turnLimit', 'bankruptcyLimit', 'monopolyWin']),
   }),
   z.object({
     type: z.literal('tradeProposed'),
@@ -519,6 +539,22 @@ export const LobbyActivityPayloadSchema = z.discriminatedUnion('kind', [
     kind: z.literal('sync'),
     readyPeers: z.array(PeerIdSchema),
     diceScores: z.array(WarmupScoreSchema),
+    modeId: z.string().min(1).max(64).optional(),
+    boardId: z.string().min(1).max(64).optional(),
+    settings: SettingsSchema.optional(),
+    ts: z.number(),
+  }),
+  z.object({
+    kind: z.literal('rules'),
+    modeId: z.string().min(1).max(64),
+    boardId: z.string().min(1).max(64).optional(),
+    settings: SettingsSchema,
+    ts: z.number(),
+  }),
+  z.object({
+    kind: z.literal('rematchVote'),
+    fromPeerId: PeerIdSchema.nullable(),
+    fromName: z.string().min(1).max(80),
     ts: z.number(),
   }),
   z.object({

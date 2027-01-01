@@ -61,5 +61,10 @@ describe('timeoutCommandFor', () => {
     gDebt.state.pending = [{ id: 7, kind: 'debt', player: 0, creditor: 'bank', amount: 100 }]
     if (gDebt.state.players[0]) gDebt.state.players[0].cash = 500
     expect(timeoutCommandFor(gDebt, 0)).toEqual({ type: 'payDebt', player: 0 })
+
+    // buyout -> declineBuyout (never forces spending cash)
+    const gBuyout = structuredClone(base)
+    gBuyout.state.pending = [{ id: 8, kind: 'buyout', player: 0, owner: 1, tile: 3, price: 240 }]
+    expect(timeoutCommandFor(gBuyout, 0)).toEqual({ type: 'declineBuyout', player: 0 })
   })
 })

@@ -1,15 +1,16 @@
 import type { Game, TileIndex } from '@antitrust/engine'
 import { useEffect, useRef, useState } from 'react'
 import type { EnvironmentId } from '../game/environments'
-import type { LogEntry } from '../game/eventText'
 import { playSound } from '../game/sound'
 import type { Lang } from '../i18n'
 import { t } from '../i18n'
+import type { ViewInsets } from '../scene/cameraRig'
 import {
   type DiceRollInput,
   type MoveAnimInput,
   type TabletopCameraSnapshot,
   TabletopEngine,
+  type TabletopStage,
 } from '../scene/TabletopEngine'
 import { Board } from './Board'
 import { EnvironmentScene } from './EnvironmentScene'
@@ -20,15 +21,18 @@ interface TabletopCanvasProps {
   lang: Lang
   environment: EnvironmentId
   muted: boolean
-  banner: LogEntry | null
-  logCount: number
   diceKey: number
   lastMoved: MoveAnimInput | null
   diceRoll: DiceRollInput | null
   rollChargePower: number
-  onOpenHistory: () => void
+  stage: TabletopStage
+  insets: ViewInsets
+  rollReady: boolean
+  focusTile: TileIndex | null
   onSelectTile: (tileIndex: TileIndex) => void
-  onDiceTrayClick: () => void
+  onDiceThrow: (power: number) => void
+  /** WebGL is missing: the flat board has no physics to make its own sounds. */
+  onFlatBoard: () => void
 }
 
 export function TabletopCanvas({
@@ -36,15 +40,17 @@ export function TabletopCanvas({
   lang,
   environment,
   muted,
-  banner,
-  logCount,
   diceKey,
   lastMoved,
   diceRoll,
   rollChargePower,
-  onOpenHistory,
+  stage,
+  insets,
+  rollReady,
+  focusTile,
   onSelectTile,
-  onDiceTrayClick,
+  onDiceThrow,
+  onFlatBoard,
 }: TabletopCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const engineRef = useRef<TabletopEngine | null>(null)
@@ -54,10 +60,10 @@ export function TabletopCanvas({
     followMode: true,
   })
 
-  const callbacksRef = useRef({ onSelectTile, onDiceTrayClick })
-  callbacksRef.current = { onSelectTile, onDiceTrayClick }
+  const callbacksRef = useRef({ onSelectTile, onDiceThrow, onFlatBoard })
+  callbacksRef.current = { onSelectTile, onDiceThrow, onFlatBoard }
 
-  const initialPropsRef = useRef({ game, lang, environment, muted })
+  const initialPropsRef = useRef({ game, lang, environment, muted, stage, insets })
 
   useEffect(() => {
     const container = containerRef.current
@@ -70,11 +76,16 @@ export function TabletopCanvas({
       lang: init.lang,
       environment: init.environment,
       muted: init.muted,
+      stage: init.stage,
+      insets: init.insets,
       callbacks: {
         onSelectTile: (tileIndex) => callbacksRef.current.onSelectTile(tileIndex),
-        onDiceTrayClick: () => callbacksRef.current.onDiceTrayClick(),
+        onDiceThrow: (power) => callbacksRef.current.onDiceThrow(power),
         onCameraStateChange: (snapshot) => setCamState(snapshot),
-        onWebGLUnavailable: () => setWebglFailed(true),
+        onWebGLUnavailable: () => {
+          setWebglFailed(true)
+          callbacksRef.current.onFlatBoard()
+        },
       },
     })
     engineRef.current = engine
@@ -85,9 +96,26 @@ export function TabletopCanvas({
     }
   }, [])
 
+  // Insets and stage go first so a new match animates in with the right framing.
+  useEffect(() => {
+    engineRef.current?.setInsets(insets)
+  }, [insets])
+
   useEffect(() => {
     engineRef.current?.syncGame(game, lang, muted)
   }, [game, lang, muted])
+
+  useEffect(() => {
+    engineRef.current?.setStage(stage)
+  }, [stage])
+
+  useEffect(() => {
+    engineRef.current?.setRollReady(rollReady)
+  }, [rollReady])
+
+  useEffect(() => {
+    engineRef.current?.setFocusTile(focusTile)
+  }, [focusTile])
 
   useEffect(() => {
     engineRef.current?.setEnvironment(environment)
@@ -106,29 +134,36 @@ export function TabletopCanvas({
   }, [rollChargePower])
 
   if (webglFailed) {
+    // The flat board cannot tilt away from the deed card, so leave room for it.
+    const bottom = insets.bottom + (stage === 'play' ? 84 : 0)
+    const side = `min(100dvw - ${insets.left + insets.right + 16}px, 100dvh - ${insets.top + bottom + 48}px)`
     return (
-      <div className="relative flex h-full w-full flex-col items-center justify-center gap-2 overflow-auto px-3 pt-20 pb-28">
+      <div
+        className="relative flex h-full w-full flex-col items-center justify-center gap-2"
+        style={{
+          padding: `${insets.top}px ${insets.right}px ${bottom}px ${insets.left}px`,
+        }}
+      >
         <EnvironmentScene environment={environment} />
-        <div className="rounded-full border border-oak-dark bg-paper/95 px-3 py-1 text-xs font-bold text-ink">
+        <div className="rounded-full border border-line bg-paper px-3 py-1 text-xs font-bold text-ink">
           {t(lang, 'webgl.fallback')}
         </div>
-        <Board
-          game={game}
-          lang={lang}
-          banner={banner}
-          logCount={logCount}
-          diceKey={diceKey}
-          lastMoved={lastMoved}
-          muted={muted}
-          onOpenHistory={onOpenHistory}
-          onSelectTile={onSelectTile}
-        />
+        <div className="relative shrink-0" style={{ width: `calc(${side})` }}>
+          <Board
+            game={game}
+            lang={lang}
+            diceKey={diceKey}
+            lastMoved={lastMoved}
+            muted={muted}
+            onSelectTile={onSelectTile}
+          />
+        </div>
       </div>
     )
   }
 
   return (
-    <div className="relative h-full w-full">
+    <div className="table-fade relative h-full w-full">
       <div
         ref={containerRef}
         className="h-full w-full"
@@ -136,76 +171,77 @@ export function TabletopCanvas({
         role="application"
       />
 
-      {/* Floating MOBA-style Camera Controls Dock */}
-      <div className="pointer-events-auto fixed right-2.5 bottom-28 z-20 flex flex-col gap-1.5 sm:right-4 sm:bottom-4">
-        <button
-          type="button"
-          onClick={() => {
-            playSound('click', muted)
-            engineRef.current?.toggleFollow()
-          }}
-          title={t(lang, 'camera.hint')}
-          className={`btn-tactile inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs ${
-            camState.followMode ? 'btn-tactile-primary' : 'btn-tactile-neutral'
-          }`}
-        >
-          <UiIcon name="crosshair" className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">
-            {t(lang, camState.followMode ? 'camera.follow' : 'camera.free')}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            playSound('click', muted)
-            engineRef.current?.toggleMode()
-          }}
-          className="btn-tactile btn-tactile-neutral inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs"
-        >
-          <UiIcon name="cube" className="h-3.5 w-3.5" />
-          <span>{t(lang, camState.mode === '3d' ? 'camera.view3d' : 'camera.view2d')}</span>
-        </button>
-
-        <div className="flex gap-1.5">
+      {stage === 'play' && (
+        <div className="hud-right pointer-events-auto fixed right-2.5 bottom-28 z-20 flex flex-col gap-1.5 sm:right-4 sm:bottom-4">
           <button
             type="button"
-            aria-label={t(lang, 'camera.zoomIn')}
             onClick={() => {
               playSound('click', muted)
-              engineRef.current?.zoomBy(0.84)
+              engineRef.current?.toggleFollow()
             }}
-            className="btn-tactile btn-tactile-neutral inline-flex h-8 w-8 items-center justify-center"
+            title={t(lang, 'camera.hint')}
+            className={`btn-tactile inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs ${
+              camState.followMode ? 'btn-tactile-primary' : 'btn-tactile-neutral'
+            }`}
           >
-            <UiIcon name="zoomIn" className="h-3.5 w-3.5" />
+            <UiIcon name="crosshair" className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">
+              {t(lang, camState.followMode ? 'camera.follow' : 'camera.free')}
+            </span>
           </button>
+
           <button
             type="button"
-            aria-label={t(lang, 'camera.zoomOut')}
             onClick={() => {
               playSound('click', muted)
-              engineRef.current?.zoomBy(1.19)
+              engineRef.current?.toggleMode()
             }}
-            className="btn-tactile btn-tactile-neutral inline-flex h-8 w-8 items-center justify-center"
+            className="btn-tactile btn-tactile-neutral inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs"
           >
-            <UiIcon name="zoomOut" className="h-3.5 w-3.5" />
+            <UiIcon name="cube" className="h-3.5 w-3.5" />
+            <span>{t(lang, camState.mode === '3d' ? 'camera.view3d' : 'camera.view2d')}</span>
+          </button>
+
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              aria-label={t(lang, 'camera.zoomIn')}
+              onClick={() => {
+                playSound('click', muted)
+                engineRef.current?.zoomBy(0.84)
+              }}
+              className="btn-tactile btn-tactile-neutral inline-flex h-8 w-8 items-center justify-center"
+            >
+              <UiIcon name="zoomIn" className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={t(lang, 'camera.zoomOut')}
+              onClick={() => {
+                playSound('click', muted)
+                engineRef.current?.zoomBy(1.19)
+              }}
+              className="btn-tactile btn-tactile-neutral inline-flex h-8 w-8 items-center justify-center"
+            >
+              <UiIcon name="zoomOut" className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            aria-label={t(lang, 'camera.reset')}
+            title={t(lang, 'camera.reset')}
+            onClick={() => {
+              playSound('click', muted)
+              engineRef.current?.resetView()
+            }}
+            className="btn-tactile btn-tactile-neutral inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs"
+          >
+            <UiIcon name="reset" className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{t(lang, 'camera.reset')}</span>
           </button>
         </div>
-
-        <button
-          type="button"
-          aria-label={t(lang, 'camera.reset')}
-          title={t(lang, 'camera.reset')}
-          onClick={() => {
-            playSound('click', muted)
-            engineRef.current?.resetView()
-          }}
-          className="btn-tactile btn-tactile-neutral inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs"
-        >
-          <UiIcon name="reset" className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">{t(lang, 'camera.reset')}</span>
-        </button>
-      </div>
+      )}
     </div>
   )
 }

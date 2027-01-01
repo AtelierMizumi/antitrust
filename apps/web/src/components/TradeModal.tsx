@@ -63,7 +63,7 @@ function BundleEditor({
   }
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-3 rounded-2xl border-2 border-line bg-white/80 p-3.5">
+    <div className="flex min-w-0 flex-1 flex-col gap-3 rounded-2xl border border-line bg-white/80 p-3.5">
       <div className="flex items-center justify-between gap-2">
         <span className={`font-display text-sm font-extrabold ${accentClass}`}>{title}</span>
         {owner && (
@@ -87,7 +87,7 @@ function BundleEditor({
               const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(maxCash, raw)) : 0
               onChange({ ...bundle, cash: clamped })
             }}
-            className="tnum rounded-xl border-2 border-ink bg-paper/70 px-3 py-1.5 text-sm font-extrabold text-ink focus:outline-none"
+            className="tnum rounded-xl border border-line bg-paper/70 px-3 py-1.5 text-sm font-extrabold text-ink focus:outline-none"
           />
         </label>
         <div className="flex flex-wrap gap-1">
@@ -166,7 +166,7 @@ function BundleEditor({
                   onClick={() => toggleTile(idx)}
                   className={`flex items-center justify-between gap-2 rounded-xl border-2 px-2.5 py-1.5 text-left text-xs font-bold transition ${
                     selected
-                      ? 'border-ink bg-grass text-ink shadow-[0_2px_0_#1f2933]'
+                      ? 'border-felt bg-grass text-ink shadow-sm'
                       : 'border-line bg-paper/65 text-ink hover:border-ink/60'
                   }`}
                 >
@@ -238,12 +238,12 @@ export function TradeComposeModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="trade-compose-title"
-      className="fixed inset-0 z-40 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-40 flex items-center justify-center scrim p-4"
     >
       <div className="pop-in paper-card flex max-h-[90vh] w-full max-w-2xl flex-col gap-4 rounded-2xl p-5">
         <div className="flex items-center justify-between gap-2 border-b-2 border-line pb-3">
           <div className="flex items-center gap-2">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border-2 border-ink bg-gold-bright text-ink">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-gold-bright text-ink">
               <UiIcon name="trade" className="h-4 w-4" />
             </span>
             <h3 id="trade-compose-title" className="font-display text-lg font-extrabold text-ink">
@@ -277,7 +277,7 @@ export function TradeComposeModal({
                   }}
                   className={`flex items-center gap-2 rounded-xl border-2 px-3 py-1.5 text-xs font-bold transition ${
                     selected
-                      ? 'border-ink bg-grass shadow-[0_2px_0_#1f2933]'
+                      ? 'border-felt bg-grass shadow-sm'
                       : 'border-line bg-white/85 hover:border-ink/60'
                   }`}
                 >
@@ -365,7 +365,7 @@ function BundleSummary({
 }) {
   const empty = isEmptyBundle(bundle)
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-2 rounded-2xl border-2 border-line bg-white/85 p-3.5">
+    <div className="flex min-w-0 flex-1 flex-col gap-2 rounded-2xl border border-line bg-white/85 p-3.5">
       <div className={`font-display text-sm font-extrabold ${accentClass}`}>{title}</div>
       {empty ? (
         <div className="text-xs font-medium text-ink-soft">{t(lang, 'trade.none')}</div>
@@ -462,7 +462,7 @@ export function TradeIncomingModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="trade-incoming-title"
-      className="fixed inset-0 z-40 flex items-center justify-center bg-ink/50 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-40 flex items-center justify-center scrim p-4"
     >
       <div
         className={`pop-in paper-card flex max-h-[90vh] w-full flex-col gap-4 rounded-2xl p-5 ${

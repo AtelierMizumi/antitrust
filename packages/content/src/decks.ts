@@ -168,3 +168,89 @@ export const defaultDecks: Decks = [
     effects: [{ kind: 'cash', amount: -50 }],
   },
 ]
+
+export const saigonDecks: Decks = defaultDecks.map((card) => {
+  if (card.id === 'to-cat-linh') {
+    return {
+      ...card,
+      id: 'to-bach-dang',
+      name: { vi: 'Đi Bến Bạch Đằng', en: 'To Bach Dang Pier' },
+      text: {
+        vi: 'Đi tới Bến Bạch Đằng. Nhận $200 nếu đi qua Xuất phát.',
+        en: 'Advance to Bach Dang Pier. Collect $200 if you pass Start.',
+      },
+      effects: [{ kind: 'moveTo', tile: 25, passGo: true }],
+    }
+  }
+  if (card.id === 'to-ha-dong') {
+    return {
+      ...card,
+      id: 'to-tan-son-nhat',
+      name: { vi: 'Đi Tân Sơn Nhất', en: 'To Tan Son Nhat' },
+      text: {
+        vi: 'Đi tới Sân bay Tân Sơn Nhất. Nhận $200 nếu đi qua Xuất phát.',
+        en: 'Advance to Tan Son Nhat Airport. Collect $200 if you pass Start.',
+      },
+      effects: [{ kind: 'moveTo', tile: 35, passGo: true }],
+    }
+  }
+  if (card.id === 'to-song-da') {
+    return {
+      ...card,
+      id: 'to-cap-nuoc-sg',
+      name: { vi: 'Đi Cấp nước Sài Gòn', en: 'To Saigon Water' },
+      text: {
+        vi: 'Đi tới Cấp nước Sài Gòn.',
+        en: 'Advance to Saigon Water.',
+      },
+      effects: [{ kind: 'moveTo', tile: 28, passGo: true }],
+    }
+  }
+  return card
+})
+
+export const mini24Decks: Decks = defaultDecks.map((card) => {
+  if (card.id === 'to-cat-linh') {
+    return {
+      ...card,
+      id: 'to-cat-linh-mini',
+      name: { vi: 'Đi ga Cát Linh', en: 'To Cat Linh' },
+      text: {
+        vi: 'Đi tới Ga Cát Linh. Nhận $200 nếu đi qua Xuất phát.',
+        en: 'Advance to Cat Linh Station. Collect $200 if you pass Start.',
+      },
+      effects: [{ kind: 'moveTo', tile: 16, passGo: true }],
+    }
+  }
+  if (card.id === 'to-ha-dong') {
+    return {
+      ...card,
+      id: 'to-ga-hn-mini',
+      name: { vi: 'Đi ga Hà Nội', en: 'To Hanoi Station' },
+      text: {
+        vi: 'Đi tới Ga Hà Nội. Nhận $200 nếu đi qua Xuất phát.',
+        en: 'Advance to Hanoi Station. Collect $200 if you pass Start.',
+      },
+      effects: [{ kind: 'moveTo', tile: 5, passGo: true }],
+    }
+  }
+  if (card.id === 'to-song-da') {
+    return {
+      ...card,
+      id: 'to-cap-nuoc-mini',
+      name: { vi: 'Đi Cấp nước', en: 'To Water Works' },
+      text: {
+        vi: 'Đi tới Cấp nước.',
+        en: 'Advance to Water Works.',
+      },
+      effects: [{ kind: 'moveTo', tile: 17, passGo: true }],
+    }
+  }
+  return card
+})
+
+export function getDecksForBoard(boardId: string): Decks {
+  if (boardId === 'saigon') return saigonDecks
+  if (boardId === 'mini-24') return mini24Decks
+  return defaultDecks
+}

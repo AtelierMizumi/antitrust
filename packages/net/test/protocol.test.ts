@@ -114,10 +114,19 @@ describe('protocol envelopes', () => {
           request: { cash: 150, tiles: [1], jailCards: 0 },
         },
       }),
+      makeMessage('command', {
+        clientSeq: 7,
+        command: { type: 'buyout', player: 0 },
+      }),
+      makeMessage('command', {
+        clientSeq: 8,
+        command: { type: 'declineBuyout', player: 0 },
+      }),
       makeMessage('snapshot', {
         seats,
         state: {
           ...init.game.state,
+          settings: { ...init.game.state.settings, allowBuyout: true },
           turnTrades: 2,
           pending: [
             {
@@ -136,6 +145,14 @@ describe('protocol envelopes', () => {
               creditor: 'bank',
               amount: 150,
               splitTo: [1, 2],
+            },
+            {
+              id: 9,
+              kind: 'buyout',
+              player: 0,
+              owner: 1,
+              tile: 3,
+              price: 220,
             },
           ],
         },
@@ -177,8 +194,13 @@ describe('protocol envelopes', () => {
             offer: { cash: 50, tiles: [3], jailCards: 0 },
             request: { cash: 150, tiles: [1], jailCards: 0 },
           },
+          { type: 'cash', player: 0, amount: 200, reason: 'bonus' },
+          { type: 'cash', player: 0, amount: -220, reason: 'buyout' },
+          { type: 'cash', player: 1, amount: 220, reason: 'buyout' },
+          { type: 'boughtOut', buyer: 0, seller: 1, tile: 3, price: 220 },
           { type: 'gameEnded', winner: 0, reason: 'turnLimit' },
           { type: 'gameEnded', winner: 1, reason: 'bankruptcyLimit' },
+          { type: 'gameEnded', winner: 0, reason: 'monopolyWin' },
         ],
         playerId: 1,
         command: { type: 'acceptTrade', player: 1, tradeId: 5 },
@@ -221,7 +243,23 @@ describe('protocol envelopes', () => {
             streak: 1,
           },
         ],
+        modeId: 'house-rules',
+        boardId: 'mini-24',
+        settings: classicMode.settings,
         ts: 12403,
+      }),
+      makeMessage('lobby:activity', {
+        kind: 'rules',
+        modeId: 'hardcore',
+        boardId: 'saigon',
+        settings: { ...classicMode.settings, allowMortgage: false, bankruptcyAssets: 'bank' },
+        ts: 12405,
+      }),
+      makeMessage('lobby:activity', {
+        kind: 'rematchVote',
+        fromPeerId: 'peer_guest_2',
+        fromName: 'Guest',
+        ts: 12406,
       }),
       makeMessage('lobby:activity', {
         kind: 'customize',
@@ -247,6 +285,7 @@ describe('protocol envelopes', () => {
       seats,
       state: {
         ...init.game.state,
+        turnOrder: [1, 0],
         turnTrades: 2,
         pending: [
           { id: 6, kind: 'debt', player: 0, creditor: 'bank', amount: 150, splitTo: [1, 2] },
@@ -260,6 +299,7 @@ describe('protocol envelopes', () => {
     })
     expect(debtSnap.type).toBe('snapshot')
     if (debtSnap.type === 'snapshot') {
+      expect(debtSnap.payload.state.turnOrder).toEqual([1, 0])
       expect(debtSnap.payload.state.turnTrades).toBe(2)
       const d = debtSnap.payload.state.pending[0]
       expect(d?.kind === 'debt' ? d.splitTo : undefined).toEqual([1, 2])

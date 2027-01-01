@@ -12,6 +12,7 @@ import type { BotDifficulty } from './types'
 import {
   chooseAuctionBid,
   chooseBuyOrDecline,
+  chooseBuyoutOrDecline,
   chooseDebtAction,
   chooseJailAction,
   chooseManageAction,
@@ -97,6 +98,7 @@ function isLegalChoice(
   }
 
   if (cmd.type === 'proposeTrade') {
+    if (!game.state.settings.allowTrading) return false
     const pend = findPlayerPending(game, player)
     if (pend?.kind !== 'manage' || cmd.to === player) return false
     if (!isNonEmptyBundlePair(cmd.offer, cmd.request)) return false
@@ -152,6 +154,9 @@ export function botCommand(
         break
       case 'buy':
         choice = chooseBuyOrDecline(game, player, pend.tile, pend.price, difficulty)
+        break
+      case 'buyout':
+        choice = chooseBuyoutOrDecline(game, player, pend.owner, pend.tile, pend.price, difficulty)
         break
       case 'manage':
         choice = chooseManageAction(game, player, legal, difficulty)

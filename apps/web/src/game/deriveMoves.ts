@@ -21,7 +21,7 @@ export function deriveMoves(game: Game, player: PlayerId): Command[] {
       if (player_ && player_.jailCards > 0) {
         moves.push({ type: 'useJailCard', player })
       }
-      if (player_ && player_.jailAttempts < 3) {
+      if (player_ && player_.jailAttempts < game.state.settings.maxJailTurns) {
         moves.push({ type: 'roll', player })
       }
       return moves
@@ -30,6 +30,11 @@ export function deriveMoves(game: Game, player: PlayerId): Command[] {
       return [
         { type: 'buy', player },
         { type: 'decline', player },
+      ]
+    case 'buyout':
+      return [
+        { type: 'buyout', player },
+        { type: 'declineBuyout', player },
       ]
     case 'debt':
       return [

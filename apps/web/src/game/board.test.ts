@@ -27,6 +27,19 @@ describe('tilePos', () => {
     expect(() => tilePos(40)).toThrow()
     expect(() => tilePos(-1)).toThrow()
   })
+
+  it('generalizes to a 24-tile ring (7x7 perimeter)', () => {
+    expect(tilePos(0, 24)).toMatchObject({ row: 7, col: 7, side: 'bottom', corner: true })
+    expect(tilePos(6, 24)).toMatchObject({ row: 7, col: 1, side: 'bottom', corner: true })
+    expect(tilePos(12, 24)).toMatchObject({ row: 1, col: 1, side: 'top', corner: true })
+    expect(tilePos(18, 24)).toMatchObject({ row: 1, col: 7, side: 'top', corner: true })
+    const coords = new Set(
+      Array.from({ length: 24 }, (_, i) => `${tilePos(i, 24).row},${tilePos(i, 24).col}`),
+    )
+    expect(coords.size).toBe(24)
+    expect(tileCenter(0, 24)).toEqual({ x: (6.5 / 7) * 100, y: (6.5 / 7) * 100 })
+    expect(() => tilePos(24, 24)).toThrow()
+  })
 })
 
 describe('token geometry', () => {

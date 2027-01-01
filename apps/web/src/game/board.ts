@@ -15,24 +15,39 @@ export interface TilePos {
   corner: boolean
 }
 
-export function tilePos(i: number): TilePos {
-  if (i < 0 || i > 39) throw new Error(`tile index out of range: ${i}`)
-  if (i <= 10) {
-    return { row: 11, col: 11 - i, side: 'bottom', corner: i === 0 || i === 10 }
+export function boardGridSize(tileCount = 40): number {
+  if (!Number.isInteger(tileCount) || tileCount < 8 || tileCount % 4 !== 0) {
+    throw new Error(`unsupported board tile count: ${tileCount}`)
   }
-  if (i <= 19) {
-    return { row: 11 - (i - 10), col: 1, side: 'left', corner: i === 10 }
+  return tileCount / 4 + 1
+}
+
+export function tilePos(i: number, tileCount = 40): TilePos {
+  const n = boardGridSize(tileCount)
+  const sideLen = n - 1
+  if (i < 0 || i >= tileCount) throw new Error(`tile index out of range: ${i}`)
+  if (i <= sideLen) {
+    return { row: n, col: n - i, side: 'bottom', corner: i === 0 || i === sideLen }
   }
-  if (i <= 30) {
-    return { row: 1, col: i - 20 + 1, side: 'top', corner: i === 20 || i === 30 }
+  if (i < sideLen * 2) {
+    return { row: n - (i - sideLen), col: 1, side: 'left', corner: false }
   }
-  return { row: i - 30 + 1, col: 11, side: 'right', corner: i === 30 }
+  if (i <= sideLen * 3) {
+    return {
+      row: 1,
+      col: i - sideLen * 2 + 1,
+      side: 'top',
+      corner: i === sideLen * 2 || i === sideLen * 3,
+    }
+  }
+  return { row: i - sideLen * 3 + 1, col: n, side: 'right', corner: false }
 }
 
 /** Center of a tile as percentages of the board square, for the token layer. */
-export function tileCenter(i: number): { x: number; y: number } {
-  const { row, col } = tilePos(i)
-  return { x: ((col - 0.5) / 11) * 100, y: ((row - 0.5) / 11) * 100 }
+export function tileCenter(i: number, tileCount = 40): { x: number; y: number } {
+  const n = boardGridSize(tileCount)
+  const { row, col } = tilePos(i, tileCount)
+  return { x: ((col - 0.5) / n) * 100, y: ((row - 0.5) / n) * 100 }
 }
 
 const CELL = 100 / 11

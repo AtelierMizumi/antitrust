@@ -1,0 +1,253 @@
+import type { Board, Tile } from '../schema'
+
+const corner = (name: { vi: string; en: string }): Tile => ({ kind: 'parking', name })
+
+const street = (
+  group: string,
+  name: { vi: string; en: string },
+  price: number,
+  houseCost: number,
+  rent: number[],
+): Tile => ({
+  kind: 'property',
+  group,
+  name,
+  price,
+  houseCost,
+  rent: [rent[0] ?? 0, rent[1] ?? 0, rent[2] ?? 0, rent[3] ?? 0, rent[4] ?? 0, rent[5] ?? 0],
+})
+
+const rail = (name: { vi: string; en: string }): Tile => ({
+  kind: 'rail',
+  group: 'rail',
+  name,
+  price: 200,
+  rent: [25, 50, 100, 200],
+})
+
+const luck = { kind: 'event', deck: 'luck', name: { vi: 'Vận may', en: 'Luck' } } as const
+const market = { kind: 'event', deck: 'market', name: { vi: 'Thị trường', en: 'Market' } } as const
+
+/** 40-tile Ho Chi Minh City (Saigon) board mirroring the balanced classic ladder. */
+export const saigonBoard: Board = {
+  id: 'saigon',
+  name: { vi: 'Sài Gòn', en: 'Saigon' },
+  groups: {
+    'cho-lon': { name: { vi: 'Chợ Lớn', en: 'Cho Lon' }, color: '#8B5A3C', type: 'property' },
+    'binh-thanh': {
+      name: { vi: 'Bình Thạnh', en: 'Binh Thanh' },
+      color: '#6CC5E0',
+      type: 'property',
+    },
+    'phu-nhuan': {
+      name: { vi: 'Phú Nhuận', en: 'Phu Nhuan' },
+      color: '#E85D9E',
+      type: 'property',
+    },
+    'tan-dinh': { name: { vi: 'Tân Định', en: 'Tan Dinh' }, color: '#F08A3C', type: 'property' },
+    'ben-thanh': {
+      name: { vi: 'Bến Thành', en: 'Ben Thanh' },
+      color: '#D8402F',
+      type: 'property',
+    },
+    'thao-dien': {
+      name: { vi: 'Thảo Điền', en: 'Thao Dien' },
+      color: '#E5B828',
+      type: 'property',
+    },
+    'thu-thiem': {
+      name: { vi: 'Thủ Thiêm', en: 'Thu Thiem' },
+      color: '#2E9E5B',
+      type: 'property',
+    },
+    'dong-khoi': {
+      name: { vi: 'Đồng Khởi', en: 'Dong Khoi' },
+      color: '#2B4C9B',
+      type: 'property',
+    },
+    rail: { name: { vi: 'Giao thông', en: 'Transit' }, color: '#3A3A3A', type: 'rail' },
+    utility: {
+      name: { vi: 'Hạ tầng', en: 'Infrastructure' },
+      color: '#C9C2B4',
+      type: 'utility',
+    },
+  },
+  tiles: [
+    { kind: 'start', name: { vi: 'Xuất phát', en: 'Start' } },
+    street(
+      'cho-lon',
+      { vi: 'Hải Thượng Lãn Ông', en: 'Hai Thuong Lan Ong' },
+      60,
+      50,
+      [2, 10, 30, 90, 160, 250],
+    ),
+    luck,
+    street(
+      'cho-lon',
+      { vi: 'Châu Văn Liêm', en: 'Chau Van Liem' },
+      60,
+      50,
+      [4, 20, 60, 180, 320, 450],
+    ),
+    { kind: 'tax', name: { vi: 'Thuế thu nhập', en: 'Income tax' }, amount: 200 },
+    rail({ vi: 'Metro Bến Thành', en: 'Ben Thanh Metro' }),
+    street(
+      'binh-thanh',
+      { vi: 'Phan Đăng Lưu', en: 'Phan Dang Luu' },
+      100,
+      50,
+      [6, 30, 90, 270, 400, 550],
+    ),
+    market,
+    street(
+      'binh-thanh',
+      { vi: 'Xô Viết Nghệ Tĩnh', en: 'Xo Viet Nghe Tinh' },
+      100,
+      50,
+      [6, 30, 90, 270, 400, 550],
+    ),
+    street(
+      'binh-thanh',
+      { vi: 'Điện Biên Phủ', en: 'Dien Bien Phu' },
+      120,
+      50,
+      [8, 40, 100, 300, 450, 600],
+    ),
+    { kind: 'jail', name: { vi: 'Trại giam', en: 'Jail' } },
+    street(
+      'phu-nhuan',
+      { vi: 'Phan Xích Long', en: 'Phan Xich Long' },
+      140,
+      100,
+      [10, 50, 150, 450, 625, 750],
+    ),
+    {
+      kind: 'utility',
+      group: 'utility',
+      name: { vi: 'Điện lực TP.HCM', en: 'HCMC Power' },
+      price: 150,
+    },
+    street(
+      'phu-nhuan',
+      { vi: 'Huỳnh Văn Bánh', en: 'Huynh Van Banh' },
+      140,
+      100,
+      [10, 50, 150, 450, 625, 750],
+    ),
+    street(
+      'phu-nhuan',
+      { vi: 'Nguyễn Văn Trỗi', en: 'Nguyen Van Troi' },
+      160,
+      100,
+      [12, 60, 180, 500, 700, 900],
+    ),
+    rail({ vi: 'Ga Sài Gòn', en: 'Saigon Station' }),
+    street(
+      'tan-dinh',
+      { vi: 'Hai Bà Trưng', en: 'Hai Ba Trung' },
+      180,
+      100,
+      [14, 70, 200, 550, 750, 950],
+    ),
+    market,
+    street(
+      'tan-dinh',
+      { vi: 'Trần Quang Khải', en: 'Tran Quang Khai' },
+      180,
+      100,
+      [14, 70, 200, 550, 750, 950],
+    ),
+    street(
+      'tan-dinh',
+      { vi: 'Võ Thị Sáu', en: 'Vo Thi Sau' },
+      200,
+      100,
+      [16, 80, 220, 600, 800, 1000],
+    ),
+    corner({ vi: 'Công viên Tao Đàn', en: 'Tao Dan Park' }),
+    street('ben-thanh', { vi: 'Lê Lợi', en: 'Le Loi' }, 220, 150, [18, 90, 250, 700, 875, 1050]),
+    luck,
+    street(
+      'ben-thanh',
+      { vi: 'Phạm Ngũ Lão', en: 'Pham Ngu Lao' },
+      220,
+      150,
+      [18, 90, 250, 700, 875, 1050],
+    ),
+    street(
+      'ben-thanh',
+      { vi: 'Bùi Viện', en: 'Bui Vien' },
+      240,
+      150,
+      [20, 100, 300, 750, 925, 1100],
+    ),
+    rail({ vi: 'Bến Bạch Đằng', en: 'Bach Dang Pier' }),
+    street(
+      'thao-dien',
+      { vi: 'Xuân Thủy', en: 'Xuan Thuy' },
+      260,
+      150,
+      [22, 110, 330, 800, 975, 1150],
+    ),
+    street(
+      'thao-dien',
+      { vi: 'Thảo Điền', en: 'Thao Dien' },
+      260,
+      150,
+      [22, 110, 330, 800, 975, 1150],
+    ),
+    {
+      kind: 'utility',
+      group: 'utility',
+      name: { vi: 'Cấp nước Sài Gòn', en: 'Saigon Water' },
+      price: 150,
+    },
+    street(
+      'thao-dien',
+      { vi: 'Quốc Hương', en: 'Quoc Huong' },
+      280,
+      150,
+      [24, 120, 360, 850, 1025, 1200],
+    ),
+    { kind: 'goToJail', name: { vi: 'Vào tù', en: 'Go to jail' } },
+    street(
+      'thu-thiem',
+      { vi: 'Mai Chí Thọ', en: 'Mai Chi Tho' },
+      300,
+      200,
+      [26, 130, 390, 900, 1100, 1275],
+    ),
+    street(
+      'thu-thiem',
+      { vi: 'Trần Bạch Đằng', en: 'Tran Bach Dang' },
+      300,
+      200,
+      [26, 130, 390, 900, 1100, 1275],
+    ),
+    market,
+    street(
+      'thu-thiem',
+      { vi: 'Sala Đại Quang Minh', en: 'Sala Quarter' },
+      320,
+      200,
+      [28, 150, 450, 1000, 1200, 1400],
+    ),
+    rail({ vi: 'Sân bay Tân Sơn Nhất', en: 'Tan Son Nhat Airport' }),
+    luck,
+    street(
+      'dong-khoi',
+      { vi: 'Nguyễn Huệ', en: 'Nguyen Hue' },
+      350,
+      200,
+      [35, 175, 500, 1100, 1300, 1500],
+    ),
+    { kind: 'tax', name: { vi: 'Thuế xa xỉ', en: 'Luxury tax' }, amount: 100 },
+    street(
+      'dong-khoi',
+      { vi: 'Đồng Khởi', en: 'Dong Khoi' },
+      400,
+      200,
+      [50, 200, 600, 1400, 1700, 2000],
+    ),
+  ],
+}

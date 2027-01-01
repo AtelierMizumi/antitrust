@@ -20,13 +20,13 @@ export interface TradeBundle {
 
 ## Proposing a trade (`proposeTrade`)
 
-- Allowed **only** while the proposer (`player`) holds a pending `manage` decision (`pending.kind === 'manage'`).
+- Allowed **only** when `settings.allowTrading` is `true` and the proposer (`player`) holds a pending `manage` decision (`pending.kind === 'manage'`).
 - `to` must be a different player (`to !== player`) whose `status === 'active'`.
 - At least one of `offer` or `request` must be non-empty.
 - `offer` is validated against `player`; `request` is validated against `to`:
   - `bundle.cash <= owner.cash`
   - `bundle.jailCards <= owner.jailCards`
-  - Every `tileIndex` in `bundle.tiles` must be owned by `owner`, buyable (`property` | `rail` | `utility`), and **not** a `property` whose color group currently contains any houses (`houses > 0` on any tile in that group).
+  - Every `tileIndex` in `bundle.tiles` must be owned by `owner`, buyable (`property` | `rail` | `utility`), and **not** a `property` whose tiles **owned by `owner`** in that color group currently contain any houses (`houses > 0`). (When `requireMonopolyToBuild` is `true`, this matches the whole group.)
 - **Mortgaged tiles** are tradable as long as their color group has no houses. Ownership transfers with `mortgaged: true` intact and **no transfer fee** (keeping cash conservation strictly exact with integer math).
 - Proposing replaces the `manage` pending entry with a single pending entry:
 
@@ -75,6 +75,7 @@ While `pending.kind === 'trade'`:
 - `playerNetWorth(game, playerId)` returns exact integer `cash + Σ (mortgaged ? floor(price / 2) : price) + Σ (houses × houseCost)`.
 - `settings.turnLimit` (`0` = unlimited): when `advanceTurn` would reach `turn.index >= turnLimit`, the match ends immediately with `gameEnded.reason = 'turnLimit'`. Winner is the active player with highest net worth (tie-break: highest cash, then lowest player id).
 - `settings.bankruptciesToEnd` (`0` = last standing only): when the count of bankrupt players reaches `bankruptciesToEnd`, the match ends immediately with `gameEnded.reason = 'bankruptcyLimit'`, awarding the winner by net worth among active players.
+- `settings.monopolyWinCount` (`0` = disabled): when an active player completes that many full `property` color groups, the match ends immediately with `gameEnded.reason = 'monopolyWin'` (see [custom-rules-v2.md](./custom-rules-v2.md)).
 - `reseedAfterMigration(game, newSeed)` returns an immutable clone with `state.rng = seedRng(newSeed)` and `state.epoch += 1` without changing cash, tiles, pending decisions, or `state.seq`.
 
 ## Legal moves & helper

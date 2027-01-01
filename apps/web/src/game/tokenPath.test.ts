@@ -19,6 +19,12 @@ describe('computeHopPath', () => {
     expect(computeHopPath(1, 39)).toEqual([0, 39])
   })
 
+  it('goes the long way round when the move is known to be forward', () => {
+    const path = computeHopPath(3, 1, 24, { forward: true })
+    expect(path).toHaveLength(22)
+    expect(path.slice(-3)).toEqual([23, 0, 1])
+  })
+
   it('jumps directly in one step when direct option is true', () => {
     expect(computeHopPath(30, 10, 40, { direct: true })).toEqual([10])
   })

@@ -39,7 +39,7 @@ export function moveButtons(game: Game, moves: readonly Command[], me: PlayerId)
   for (const move of moves) {
     switch (move.type) {
       case 'roll': {
-        const forcedFine = me_?.inJail && me_.jailAttempts >= 3
+        const forcedFine = me_?.inJail && me_.jailAttempts >= game.state.settings.maxJailTurns
         buttons.push({
           command: move,
           icon: 'dice',
@@ -70,6 +70,30 @@ export function moveButtons(game: Game, moves: readonly Command[], me: PlayerId)
           icon: game.state.settings.auction ? 'gavel' : 'arrow',
           variant: 'neutral',
           labelKey: game.state.settings.auction ? 'action.declineAuction' : 'action.decline',
+          disabled: false,
+          reasonKey: null,
+        })
+        break
+      case 'buyout': {
+        const p = pendingFor(game, me)
+        const price = p?.kind === 'buyout' ? p.price : 0
+        buttons.push({
+          command: move,
+          icon: 'gavel',
+          variant: 'primary',
+          labelKey: 'action.buyout',
+          params: { amount: price },
+          disabled: cash < price,
+          reasonKey: cash < price ? 'reason.cantAfford' : null,
+        })
+        break
+      }
+      case 'declineBuyout':
+        buttons.push({
+          command: move,
+          icon: 'arrow',
+          variant: 'neutral',
+          labelKey: 'action.declineBuyout',
           disabled: false,
           reasonKey: null,
         })
@@ -162,7 +186,7 @@ export function moveButtons(game: Game, moves: readonly Command[], me: PlayerId)
   }
 
   const activeOthers = game.state.players.filter((p) => p.status === 'active' && p.id !== me)
-  if (managePending && activeOthers.length > 0) {
+  if (game.state.settings.allowTrading && managePending && activeOthers.length > 0) {
     buttons.push({
       command: null,
       modal: 'trade',

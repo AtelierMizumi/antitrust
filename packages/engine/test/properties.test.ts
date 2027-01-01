@@ -22,13 +22,14 @@ describe('engine invariants (property-based)', () => {
         fc.integer({ min: 2, max: 8 }),
         fc.integer({ min: 1, max: 1_000_000 }),
         fc.boolean(),
+        fc.boolean(),
         fc.array(fc.integer({ min: 0, max: 999 }), { minLength: 40, maxLength: 120 }),
-        (playerCount, seed, auction, choices) => {
+        (playerCount, seed, auction, allowBuyout, choices) => {
           const players = Array.from({ length: playerCount }, (_, id) => ({
             id,
             name: `P${id}`,
           }))
-          const settings = { ...classicMode.settings, maxPlayers: 30, auction }
+          const settings = { ...classicMode.settings, maxPlayers: 30, auction, allowBuyout }
           const init = createGame({
             modeId: 'classic',
             board: classicBoard,

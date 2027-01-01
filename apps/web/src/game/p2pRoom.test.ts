@@ -891,4 +891,234 @@ describe('P2pRoomClient state machine', () => {
     guest.destroy()
     host.destroy()
   })
+
+  it('syncs live lobby rules from host to existing and newly joined guests and ignores guest spoofing', async () => {
+    const hub = new InMemoryHub()
+    const pool = createPairedRtcPool()
+
+    const makeDeps = (peerId: string): P2pRoomDeps => ({
+      origin: 'http://localhost:5173',
+      createSocket: () => hub.createSocket(),
+      rtcFactory: pool.rtcFactory,
+      fetchIce: async () => [],
+      getPeerId: () => peerId,
+      setTimeout: (fn, ms) => Number(globalThis.setTimeout(fn, Math.min(ms, 5))),
+      clearTimeout: (id) => globalThis.clearTimeout(id),
+      setInterval: () => 1,
+      clearInterval: () => {},
+    })
+
+    const hostLog: LobbyActivityPayload[] = []
+    const guest1Log: LobbyActivityPayload[] = []
+    const guest2Log: LobbyActivityPayload[] = []
+
+    const host = new P2pRoomClient(
+      { onSnapshot: () => {}, onLobbyActivity: (p) => hostLog.push(p) },
+      makeDeps('peer_host_1'),
+    )
+    const guest1 = new P2pRoomClient(
+      { onSnapshot: () => {}, onLobbyActivity: (p) => guest1Log.push(p) },
+      makeDeps('peer_guest_2'),
+    )
+
+    await host.createRoom('Host', 'RUL123')
+    await flush()
+    await guest1.joinRoom('Lan', 'RUL123')
+    await flush()
+
+    const customSettings = {
+      ...classicMode.settings,
+      allowMortgage: false,
+      noRentInJail: true,
+      snakeEyesBonus: 200,
+    }
+    host.setLobbyRules('hardcore', customSettings)
+    await flush()
+
+    expect(guest1Log).toContainEqual(
+      expect.objectContaining({
+        kind: 'rules',
+        modeId: 'hardcore',
+        settings: customSettings,
+      }),
+    )
+
+    // Guest attempting to spoof rules must be ignored by the host
+    guest1.setLobbyRules('classic', classicMode.settings)
+    await flush()
+    expect(hostLog.filter((e) => e.kind === 'rules')).toHaveLength(1)
+    expect(hostLog[0]).toMatchObject({ modeId: 'hardcore', settings: customSettings })
+
+    // Newly joined guest2 immediately receives the active rules from host
+    const guest2 = new P2pRoomClient(
+      { onSnapshot: () => {}, onLobbyActivity: (p) => guest2Log.push(p) },
+      makeDeps('peer_guest_3'),
+    )
+    await guest2.joinRoom('Minh', 'RUL123')
+    await flush()
+    expect(guest2Log).toContainEqual(
+      expect.objectContaining({
+        kind: 'rules',
+        modeId: 'hardcore',
+        settings: customSettings,
+      }),
+    )
+
+    guest2.destroy()
+    guest1.destroy()
+    host.destroy()
+  })
+
+  it('syncs boardId across lobby rules, starts match on mini-24, and relays rematchVote during match', async () => {
+    const hub = new InMemoryHub()
+    const pool = createPairedRtcPool()
+
+    const makeDeps = (peerId: string): P2pRoomDeps => ({
+      origin: 'http://localhost:5173',
+      createSocket: () => hub.createSocket(),
+      rtcFactory: pool.rtcFactory,
+      fetchIce: async () => [],
+      getPeerId: () => peerId,
+      setTimeout: (fn, ms) => Number(globalThis.setTimeout(fn, Math.min(ms, 5))),
+      clearTimeout: (id) => globalThis.clearTimeout(id),
+      setInterval: () => 1,
+      clearInterval: () => {},
+    })
+
+    const hostLog: LobbyActivityPayload[] = []
+    const guestLog: LobbyActivityPayload[] = []
+    let hostGame: Game | null = null
+    let guestGame: Game | null = null
+
+    const host = new P2pRoomClient(
+      {
+        onSnapshot: () => {},
+        onLobbyActivity: (p) => hostLog.push(p),
+        onGameState: (g) => {
+          hostGame = g
+        },
+      },
+      makeDeps('peer_host_1'),
+    )
+    const guest = new P2pRoomClient(
+      {
+        onSnapshot: () => {},
+        onLobbyActivity: (p) => guestLog.push(p),
+        onGameState: (g) => {
+          guestGame = g
+        },
+      },
+      makeDeps('peer_guest_2'),
+    )
+
+    await host.createRoom('Host', 'MAP123')
+    await flush()
+    await guest.joinRoom('Lan', 'MAP123')
+    await flush()
+
+    host.setLobbyRules('quick', classicMode.settings, 'mini-24')
+    await flush()
+    expect(guestLog).toContainEqual(
+      expect.objectContaining({ kind: 'rules', modeId: 'quick', boardId: 'mini-24' }),
+    )
+
+    host.startMatch([], classicMode.settings, 77, 'quick', 'mini-24')
+    await flush()
+    expect((hostGame as Game | null)?.board.id).toBe('mini-24')
+    expect((hostGame as Game | null)?.board.tiles).toHaveLength(24)
+    expect((guestGame as Game | null)?.board.id).toBe('mini-24')
+    expect((guestGame as Game | null)?.board.tiles).toHaveLength(24)
+
+    guest.voteRematch()
+    await flush()
+    expect(hostLog).toContainEqual(
+      expect.objectContaining({ kind: 'rematchVote', fromPeerId: 'peer_guest_2', fromName: 'Lan' }),
+    )
+    expect(guestLog).toContainEqual(
+      expect.objectContaining({ kind: 'rematchVote', fromPeerId: 'peer_guest_2', fromName: 'Lan' }),
+    )
+
+    guest.destroy()
+    host.destroy()
+  })
+
+  const migrationRoom = async (code: string) => {
+    const hub = new InMemoryHub()
+    const pool = createPairedRtcPool()
+    const guestSockets: HubSocket[] = []
+    const makeDeps = (peerId: string): P2pRoomDeps => ({
+      origin: 'http://localhost:5173',
+      createSocket: () => {
+        const s = hub.createSocket()
+        if (peerId === 'peer_guest_2') guestSockets.push(s)
+        return s
+      },
+      rtcFactory: pool.rtcFactory,
+      fetchIce: async () => [],
+      getPeerId: () => peerId,
+      setTimeout: (fn, ms) => Number(globalThis.setTimeout(fn, Math.min(ms, 5))),
+      clearTimeout: (id) => globalThis.clearTimeout(id),
+      setInterval: () => 1,
+      clearInterval: () => {},
+    })
+    const guestLog: LobbyActivityPayload[] = []
+    const host = new P2pRoomClient({ onSnapshot: () => {} }, makeDeps('peer_host_1'))
+    const guest = new P2pRoomClient(
+      { onSnapshot: () => {}, onLobbyActivity: (p) => guestLog.push(p) },
+      makeDeps('peer_guest_2'),
+    )
+    await host.createRoom('Host', code)
+    await flush()
+    await guest.joinRoom('Guest', code)
+    await flush()
+    const migrate = async () => {
+      host.leaveRoom()
+      await flush()
+      const ws = guestSockets.at(-1)
+      if (ws) ws.isHost = true
+      hub.broadcastRoster()
+      ws?.deliver(makeMessage('hostMigration', { newHostPeerId: 'peer_guest_2' }))
+      await flush()
+    }
+    return { host, guest, guestLog, migrate, makeDeps }
+  }
+
+  it('still reports rematch votes after the host role has moved to a guest', async () => {
+    const { host, guest, guestLog, migrate } = await migrationRoom('VOT234')
+    host.startMatch([], classicMode.settings, 77)
+    await flush()
+    await migrate()
+
+    guest.voteRematch()
+    await flush()
+
+    expect(guestLog).toContainEqual(
+      expect.objectContaining({ kind: 'rematchVote', fromPeerId: 'peer_guest_2' }),
+    )
+    guest.destroy()
+    host.destroy()
+  })
+
+  it('hands the chosen rules and board to late joiners after a lobby host migration', async () => {
+    const { host, guest, migrate, makeDeps } = await migrationRoom('LAW234')
+    const settings = { ...classicMode.settings, noRentInJail: true }
+    host.setLobbyRules('quick', settings, 'mini-24')
+    await flush()
+    await migrate()
+
+    const lateLog: LobbyActivityPayload[] = []
+    const late = new P2pRoomClient(
+      { onSnapshot: () => {}, onLobbyActivity: (p) => lateLog.push(p) },
+      makeDeps('peer_guest_3'),
+    )
+    await late.joinRoom('Late', 'LAW234')
+    await flush()
+
+    expect(lateLog).toContainEqual(
+      expect.objectContaining({ kind: 'rules', modeId: 'quick', boardId: 'mini-24', settings }),
+    )
+    late.destroy()
+    guest.destroy()
+    host.destroy()
+  })
 })

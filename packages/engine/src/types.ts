@@ -53,6 +53,14 @@ export type Pending =
   | { id: number; kind: 'buy'; player: PlayerId; tile: TileIndex; price: number }
   | {
       id: number
+      kind: 'buyout'
+      player: PlayerId
+      owner: PlayerId
+      tile: TileIndex
+      price: number
+    }
+  | {
+      id: number
       kind: 'auction'
       tile: TileIndex
       minBid: number
@@ -91,6 +99,8 @@ export interface GameState {
   players: PlayerState[]
   tiles: TileState[]
   turn: { player: PlayerId; index: number }
+  /** Optional shuffled turn permutation (player ids) keeping `players[id].id === id` stable. */
+  turnOrder?: PlayerId[]
   pending: Pending[]
   /** Set when a debt interrupted a forced move (third failed jail roll). */
   resume: { player: PlayerId; moveBy: number } | null
@@ -111,6 +121,8 @@ export type Command =
   | { type: 'roll'; player: PlayerId }
   | { type: 'buy'; player: PlayerId }
   | { type: 'decline'; player: PlayerId }
+  | { type: 'buyout'; player: PlayerId }
+  | { type: 'declineBuyout'; player: PlayerId }
   | { type: 'bid'; player: PlayerId; amount: number }
   | { type: 'pass'; player: PlayerId }
   | { type: 'payJailFine'; player: PlayerId }
@@ -143,6 +155,7 @@ export type Command =
 export type CashReason =
   | 'salary'
   | 'buy'
+  | 'buyout'
   | 'auction'
   | 'rent'
   | 'tax'
@@ -155,6 +168,7 @@ export type CashReason =
   | 'sell'
   | 'transfer'
   | 'trade'
+  | 'bonus'
 
 export type GameEvent =
   | { type: 'gameStarted' }
@@ -163,6 +177,13 @@ export type GameEvent =
   | { type: 'moved'; player: PlayerId; from: TileIndex; to: TileIndex; passedGo: boolean }
   | { type: 'cash'; player: PlayerId; amount: number; reason: CashReason }
   | { type: 'bought'; player: PlayerId; tile: TileIndex; price: number; via: 'buy' | 'auction' }
+  | {
+      type: 'boughtOut'
+      buyer: PlayerId
+      seller: PlayerId
+      tile: TileIndex
+      price: number
+    }
   | { type: 'rentPaid'; from: PlayerId; to: PlayerId; tile: TileIndex; amount: number }
   | { type: 'mortgaged'; player: PlayerId; tile: TileIndex }
   | { type: 'unmortgaged'; player: PlayerId; tile: TileIndex }
@@ -186,7 +207,7 @@ export type GameEvent =
   | {
       type: 'gameEnded'
       winner: PlayerId
-      reason: 'lastStanding' | 'turnLimit' | 'bankruptcyLimit'
+      reason: 'lastStanding' | 'turnLimit' | 'bankruptcyLimit' | 'monopolyWin'
     }
   | {
       type: 'tradeProposed'

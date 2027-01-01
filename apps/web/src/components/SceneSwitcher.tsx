@@ -83,12 +83,12 @@ export function SceneSwitcher({ environment, lang, muted, onChange }: SceneSwitc
                 }}
                 className={`flex items-center gap-2.5 rounded-xl border-2 px-2.5 py-2 text-left transition ${
                   selected
-                    ? 'border-ink bg-grass shadow-[0_2px_0_#1f2933]'
+                    ? 'border-felt bg-grass shadow-sm'
                     : 'border-line bg-white/85 hover:border-ink'
                 }`}
               >
                 <span
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-ink"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line"
                   style={{ backgroundColor: env.themeColor }}
                 >
                   <UiIcon

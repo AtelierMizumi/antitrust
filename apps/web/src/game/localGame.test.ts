@@ -76,4 +76,18 @@ describe('localGame botMove integration', () => {
     const { game } = startLocalGame(SEATS, classicMode.settings, 99, 'quick')
     expect(game.state.modeId).toBe('quick')
   })
+
+  it('supports saigon and mini-24 boards with board-matched decks', () => {
+    const sg = startLocalGame(SEATS, classicMode.settings, 12, 'classic', 'saigon').game
+    expect(sg.board.id).toBe('saigon')
+    expect(sg.board.tiles).toHaveLength(40)
+    expect(sg.decks.some((c) => c.id === 'to-bach-dang')).toBe(true)
+
+    const mini = startLocalGame(SEATS, classicMode.settings, 12, 'quick', 'mini-24').game
+    expect(mini.board.id).toBe('mini-24')
+    expect(mini.board.tiles).toHaveLength(24)
+    expect(
+      mini.decks.every((c) => c.effects.every((e) => e.kind !== 'moveTo' || e.tile < 24)),
+    ).toBe(true)
+  })
 })

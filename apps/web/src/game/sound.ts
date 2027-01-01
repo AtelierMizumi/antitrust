@@ -1,30 +1,28 @@
 import type { GameEvent } from '@antitrust/engine'
+import { playClip, soundMode } from './audioBus'
+import { IMPACT_TAKES, type Impact, type SoundEffect, stepDegree } from './synth'
 
-export type SoundEffect =
-  | 'click'
-  | 'dice'
-  | 'hop'
-  | 'buy'
-  | 'cash'
-  | 'rent'
-  | 'card'
-  | 'jail'
-  | 'gavel'
-  | 'turn'
-  | 'trade'
-  | 'win'
-  | 'bankrupt'
+export type { SoundEffect } from './synth'
 
 const PRIORITY: readonly SoundEffect[] = [
   'win',
   'bankrupt',
   'jail',
+  'free',
   'trade',
   'gavel',
   'buy',
+  'debt',
   'rent',
+  'build',
+  'sell',
+  'mortgage',
+  'redeem',
   'card',
+  'refuse',
+  'bid',
   'dice',
+  'salary',
   'cash',
 ]
 
@@ -43,6 +41,7 @@ export function soundForEvents(events: readonly GameEvent[]): SoundEffect | null
         break
       case 'auctionStarted':
       case 'auctionWon':
+      case 'boughtOut':
         found.add('gavel')
         break
       case 'bought':
@@ -63,7 +62,33 @@ export function soundForEvents(events: readonly GameEvent[]): SoundEffect | null
         found.add('dice')
         break
       case 'cash':
-        if (ev.amount > 0) found.add('cash')
+        if (ev.amount > 0) found.add(ev.reason === 'jackpot' ? 'salary' : 'cash')
+        break
+      case 'jailReleased':
+        found.add('free')
+        break
+      case 'built':
+        found.add('build')
+        break
+      case 'soldHouses':
+        found.add('sell')
+        break
+      case 'mortgaged':
+        found.add('mortgage')
+        break
+      case 'unmortgaged':
+        found.add('redeem')
+        break
+      case 'debt':
+        found.add('debt')
+        break
+      // Sealed auction: a bid and a pass must sound the same.
+      case 'bid':
+        found.add('bid')
+        break
+      case 'tradeRejected':
+      case 'tradeCancelled':
+        found.add('refuse')
         break
       default:
         break
@@ -76,109 +101,33 @@ export function soundForEvents(events: readonly GameEvent[]): SoundEffect | null
   return null
 }
 
-let cachedCtx: AudioContext | null = null
-
-function getAudioContext(): AudioContext | null {
-  if (typeof window === 'undefined') return null
-  const Ctor = window.AudioContext
-  if (!Ctor) return null
-  if (!cachedCtx) {
-    cachedCtx = new Ctor()
-  }
-  if (cachedCtx.state === 'suspended') {
-    void cachedCtx.resume().catch(() => {})
-  }
-  return cachedCtx
-}
-
-function tone(
-  ctx: AudioContext,
-  freq: number,
-  endFreq: number,
-  delay: number,
-  duration: number,
-  gainPeak: number,
-  type: OscillatorType,
-) {
-  const now = ctx.currentTime + delay
-  const osc = ctx.createOscillator()
-  const gain = ctx.createGain()
-  osc.type = type
-  osc.frequency.setValueAtTime(freq, now)
-  if (endFreq !== freq) {
-    osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + duration)
-  }
-  gain.gain.setValueAtTime(0.0001, now)
-  gain.gain.linearRampToValueAtTime(gainPeak, now + 0.01)
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + duration)
-  osc.connect(gain)
-  gain.connect(ctx.destination)
-  osc.start(now)
-  osc.stop(now + duration + 0.02)
-}
-
-/** Plays gentle wooden/marimba Web Audio foley when unmuted. */
-export function playSound(effect: SoundEffect, muted: boolean): void {
+export function playSound(effect: SoundEffect, muted: boolean, pan = 0): void {
   if (muted) return
-  try {
-    const ctx = getAudioContext()
-    if (!ctx) return
-    switch (effect) {
-      case 'click':
-        tone(ctx, 420, 260, 0, 0.045, 0.04, 'triangle')
-        break
-      case 'hop':
-        tone(ctx, 290, 410, 0, 0.055, 0.025, 'triangle')
-        break
-      case 'dice':
-        tone(ctx, 220, 150, 0, 0.06, 0.055, 'triangle')
-        tone(ctx, 310, 190, 0.065, 0.065, 0.045, 'triangle')
-        tone(ctx, 260, 170, 0.13, 0.07, 0.04, 'triangle')
-        break
-      case 'buy':
-        tone(ctx, 440, 440, 0, 0.09, 0.05, 'triangle')
-        tone(ctx, 660, 660, 0.07, 0.14, 0.055, 'sine')
-        break
-      case 'cash':
-        tone(ctx, 587, 587, 0, 0.08, 0.045, 'sine')
-        tone(ctx, 880, 880, 0.065, 0.12, 0.05, 'sine')
-        break
-      case 'rent':
-        tone(ctx, 240, 140, 0, 0.14, 0.055, 'triangle')
-        break
-      case 'card':
-        tone(ctx, 520, 780, 0, 0.08, 0.03, 'sine')
-        break
-      case 'gavel':
-        tone(ctx, 180, 90, 0, 0.08, 0.07, 'square')
-        tone(ctx, 210, 100, 0.11, 0.09, 0.06, 'triangle')
-        break
-      case 'turn':
-        tone(ctx, 523, 523, 0, 0.09, 0.04, 'sine')
-        tone(ctx, 698, 698, 0.085, 0.14, 0.045, 'sine')
-        break
-      case 'trade':
-        tone(ctx, 494, 494, 0, 0.08, 0.045, 'triangle')
-        tone(ctx, 659, 659, 0.075, 0.09, 0.05, 'sine')
-        tone(ctx, 784, 784, 0.15, 0.14, 0.05, 'sine')
-        break
-      case 'jail':
-        tone(ctx, 190, 110, 0, 0.18, 0.065, 'triangle')
-        tone(ctx, 130, 80, 0.14, 0.22, 0.05, 'sawtooth')
-        break
-      case 'bankrupt':
-        tone(ctx, 280, 210, 0, 0.16, 0.05, 'triangle')
-        tone(ctx, 210, 140, 0.14, 0.2, 0.05, 'triangle')
-        tone(ctx, 140, 85, 0.28, 0.28, 0.055, 'triangle')
-        break
-      case 'win':
-        tone(ctx, 523, 523, 0, 0.12, 0.055, 'triangle')
-        tone(ctx, 659, 659, 0.1, 0.12, 0.055, 'triangle')
-        tone(ctx, 784, 784, 0.2, 0.16, 0.06, 'sine')
-        tone(ctx, 1047, 1047, 0.32, 0.32, 0.065, 'sine')
-        break
-    }
-  } catch {
-    // Web Audio is optional and may be blocked before user interaction.
-  }
+  playClip({ kind: 'fx', fx: effect, mode: soundMode() }, { pan })
+}
+
+let take = 0
+
+/** Contact sounds scaled by how hard the hit was, so audio follows the physics. */
+export function playImpact(kind: Impact, strength: number, muted: boolean, pan = 0): void {
+  if (muted) return
+  const s = Math.max(0.08, Math.min(1, strength))
+  take = (take + 1) % IMPACT_TAKES
+  playClip(
+    { kind: 'hit', hit: kind, take },
+    { gain: s * (kind === 'coin' ? 0.16 : 0.6), pan, rate: 0.94 + s * 0.1 },
+  )
+}
+
+/** A pawn touches down and the tile under it sounds its note. */
+export function playStep(
+  tile: number,
+  tileCount: number,
+  strength: number,
+  muted: boolean,
+  pan = 0,
+): void {
+  if (muted) return
+  const degree = stepDegree(tile, tileCount)
+  playClip({ kind: 'step', degree, mode: soundMode() }, { gain: 0.25 + strength * 0.4, pan })
 }

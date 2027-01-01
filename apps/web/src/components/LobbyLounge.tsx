@@ -172,7 +172,7 @@ export function LobbyLounge({
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {/* Dice Warm-up Column */}
         <div
-          className={`flex-col gap-3 rounded-xl border-2 border-line bg-white/70 p-3.5 ${
+          className={`flex-col gap-3 rounded-xl border border-line bg-white/70 p-3.5 ${
             mobileTab === 'dice' ? 'flex' : 'hidden md:flex'
           }`}
         >
@@ -229,12 +229,12 @@ export function LobbyLounge({
                   {lastRoll.outcome.isDoubles &&
                     !lastRoll.outcome.isBoxcars &&
                     !lastRoll.outcome.isSnakeEyes && (
-                      <span className="rounded-full border border-ink bg-grass px-2 py-0.5 text-[10px] font-extrabold text-felt">
+                      <span className="rounded-full border border-felt bg-grass px-2 py-0.5 text-[10px] font-extrabold text-felt">
                         {t(lang, 'lounge.doubles')}
                       </span>
                     )}
                   {lastRoll.outcome.isNewRecord && (
-                    <span className="rounded-full border border-ink bg-coral px-2 py-0.5 text-[10px] font-extrabold text-ink">
+                    <span className="rounded-full border border-ink bg-coral px-2 py-0.5 text-[10px] font-extrabold text-white">
                       {t(lang, 'lounge.newRecord')}
                     </span>
                   )}
@@ -327,7 +327,7 @@ export function LobbyLounge({
 
         {/* Inline Lobby Chat Column */}
         <div
-          className={`flex-col gap-2.5 rounded-xl border-2 border-line bg-white/70 p-3.5 ${
+          className={`flex-col gap-2.5 rounded-xl border border-line bg-white/70 p-3.5 ${
             mobileTab === 'chat' ? 'flex' : 'hidden md:flex'
           }`}
         >
@@ -400,7 +400,7 @@ export function LobbyLounge({
               onChange={(e) => setDraft(e.target.value)}
               placeholder={t(lang, 'lounge.chatPlaceholder')}
               aria-label={t(lang, 'lounge.chatPlaceholder')}
-              className="min-w-0 flex-1 rounded-xl border-2 border-line bg-white/95 px-3 py-1.5 text-xs font-medium text-ink focus:border-ink focus:outline-none sm:text-sm"
+              className="min-w-0 flex-1 rounded-xl border border-line bg-white/95 px-3 py-1.5 text-xs font-medium text-ink focus:border-ink focus:outline-none sm:text-sm"
             />
             <button
               type="submit"

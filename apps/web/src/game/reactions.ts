@@ -40,10 +40,16 @@ export function extractReactions(events: readonly GameEvent[], seqStart: number)
       case 'cash':
         if (ev.reason === 'jackpot' && ev.amount > 0) {
           push({ player: ev.player, kind: 'jackpot', amount: ev.amount })
+        } else if (ev.reason === 'bonus' && ev.amount > 0) {
+          push({ player: ev.player, kind: 'celebrate', amount: ev.amount })
         }
         break
       case 'auctionWon':
         push({ player: ev.player, kind: 'celebrate', amount: ev.amount })
+        break
+      case 'boughtOut':
+        push({ player: ev.buyer, kind: 'celebrate', amount: ev.price })
+        push({ player: ev.seller, kind: 'ouch', amount: ev.price })
         break
       case 'tradeAccepted':
         push({ player: ev.from, kind: 'celebrate' })
@@ -66,6 +72,7 @@ function eventPriority(ev: GameEvent): number {
     case 'bankrupt':
       return 4
     case 'auctionWon':
+    case 'boughtOut':
     case 'tradeAccepted':
     case 'rentPaid':
     case 'jailed':

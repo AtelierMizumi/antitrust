@@ -28,7 +28,7 @@ export function HistoryDrawer({ open, logs, lang, onClose }: HistoryDrawerProps)
       role="dialog"
       aria-modal="true"
       aria-labelledby="history-drawer-title"
-      className="fixed inset-0 z-40 flex justify-end bg-ink/40 backdrop-blur-[2px]"
+      className="fixed inset-0 z-40 flex justify-end scrim"
     >
       <button
         type="button"

@@ -2,7 +2,7 @@ import type { Command, Game, PlayerId } from '@antitrust/engine'
 import { useEffect, useRef, useState } from 'react'
 import { formatMoney } from '../game/money'
 import { type ButtonVariant, moveButtons } from '../game/moveButtons'
-import { playSound } from '../game/sound'
+import { playImpact, playSound } from '../game/sound'
 import type { Lang, TKey } from '../i18n'
 import { t } from '../i18n'
 import { UiIcon } from './SvgIcons'
@@ -63,6 +63,50 @@ export function ActionBar({
     }
   }, [onRollChargeChange])
 
+  // Space or Enter drives the main action: hold Space to shake, release to throw.
+  const keyHandlers = useRef<{ down: () => boolean; up: () => void }>({
+    down: () => false,
+    up: () => {},
+  })
+  const spaceHeld = useRef(false)
+  useEffect(() => {
+    const isBusyTarget = () => {
+      const el = document.activeElement
+      return (
+        document.querySelector('[role="dialog"]') !== null ||
+        (el !== null &&
+          el !== document.body &&
+          ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A', 'SUMMARY'].includes(el.tagName))
+      )
+    }
+    const onDown = (e: KeyboardEvent) => {
+      if (e.key !== ' ' && e.key !== 'Enter') return
+      if (e.repeat || isBusyTarget()) return
+      if (keyHandlers.current.down()) {
+        e.preventDefault()
+        spaceHeld.current = true
+      }
+    }
+    const onUp = (e: KeyboardEvent) => {
+      if ((e.key !== ' ' && e.key !== 'Enter') || !spaceHeld.current) return
+      spaceHeld.current = false
+      keyHandlers.current.up()
+    }
+    // A button clicked with the mouse must not keep Space for itself; Tab focus still does.
+    const onClick = (e: MouseEvent) => {
+      if (e.detail > 0 && e.target instanceof Element) e.target.closest('button')?.blur()
+    }
+    window.addEventListener('click', onClick)
+    window.addEventListener('keydown', onDown)
+    window.addEventListener('keyup', onUp)
+    return () => {
+      window.removeEventListener('click', onClick)
+      window.removeEventListener('keydown', onDown)
+      window.removeEventListener('keyup', onUp)
+    }
+  }, [])
+  keyHandlers.current = { down: () => false, up: () => {} }
+
   if (busyLabel && game.state.winner === null) {
     return (
       <div className="paper-card inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-2 text-xs font-extrabold text-ink sm:text-sm">
@@ -97,9 +141,9 @@ export function ActionBar({
       const pct = Math.min(1, 0.15 + (tNow - chargeStartRef.current) / 850)
       setChargeLevel(pct)
       onRollChargeChange?.(pct)
-      if (tNow - lastSoundTickRef.current > 150) {
+      if (tNow - lastSoundTickRef.current > 130 - pct * 55) {
         lastSoundTickRef.current = tNow
-        playSound('click', muted)
+        playImpact('dice', 0.2 + pct * 0.5, muted)
       }
       chargeRafRef.current = requestAnimationFrame(tick)
     }
@@ -114,6 +158,29 @@ export function ActionBar({
     stopCharge()
     playSound('click', muted)
     onCommand(cmd, { rollPower: power })
+  }
+
+  const primary =
+    buttons.find((b) => b.variant === 'primary' && !b.disabled && b.command !== null) ??
+    buttons.find((b) => b.command?.type === 'endTurn' && !b.disabled)
+  const primaryCommand = primary?.command
+  if (primaryCommand) {
+    const rolling = primaryCommand.type === 'roll'
+    keyHandlers.current = {
+      down: () => {
+        if (rolling) startRollCharge()
+        else {
+          playSound('click', muted)
+          onCommand(primaryCommand)
+        }
+        return true
+      },
+      up: () => {
+        if (!rolling) return
+        releaseRollCharge(primaryCommand)
+        handledPointerRef.current = false
+      },
+    }
   }
 
   return (

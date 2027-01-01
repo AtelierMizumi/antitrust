@@ -30,6 +30,7 @@ export interface HostSessionOptions {
   onUpdate?: (game: Game, events: GameEvent[]) => void
   onChat?: (payload: ChatPayload) => void
   onReaction?: (payload: ReactionPayload) => void
+  onLobbyActivity?: (payload: LobbyActivityPayload) => void
   onPong?: (peerId: string, ts: number) => void
   onError?: (peerId: string, code: string, message: string) => void
 }
@@ -46,6 +47,7 @@ export class HostSession {
   private readonly onUpdate?: (game: Game, events: GameEvent[]) => void
   private readonly onChat?: (payload: ChatPayload) => void
   private readonly onReaction?: (payload: ReactionPayload) => void
+  private readonly onLobbyActivity?: (payload: LobbyActivityPayload) => void
   private readonly onPong?: (peerId: string, ts: number) => void
   private readonly onError?: (peerId: string, code: string, message: string) => void
   private readonly chatTimestamps = new Map<string, number[]>()
@@ -59,6 +61,7 @@ export class HostSession {
     this.onUpdate = options.onUpdate
     this.onChat = options.onChat
     this.onReaction = options.onReaction
+    this.onLobbyActivity = options.onLobbyActivity
     this.onPong = options.onPong
     this.onError = options.onError
   }
@@ -74,6 +77,11 @@ export class HostSession {
     list.push(t)
     map.set(peerId, list)
     return true
+  }
+
+  broadcastLobbyActivity(payload: LobbyActivityPayload): void {
+    this.transport.broadcast(makeMessage('lobby:activity', payload))
+    this.onLobbyActivity?.(payload)
   }
 
   returnToLobby(): void {
@@ -262,6 +270,31 @@ export class HostSession {
         }
         this.transport.broadcast(makeMessage('reaction', payload))
         this.onReaction?.(payload)
+        return
+      }
+      case 'lobby:activity': {
+        if (message.payload.kind !== 'rematchVote') return
+        const seat = this.seatForPeer(peerId)
+        if (!seat) return
+        if (!this.allowRate(this.reactionTimestamps, peerId, REACTION_MAX_PER_WINDOW)) {
+          this.onError?.(peerId, 'rate_limited', 'too many rematch votes')
+          this.transport.send(
+            peerId,
+            makeMessage('error', {
+              code: 'rate_limited',
+              message: 'too many rematch votes',
+              fatal: false,
+            }),
+          )
+          return
+        }
+        const payload: LobbyActivityPayload = {
+          kind: 'rematchVote',
+          fromPeerId: peerId,
+          fromName: seat.name,
+          ts: this.now(),
+        }
+        this.broadcastLobbyActivity(payload)
         return
       }
       case 'ping':

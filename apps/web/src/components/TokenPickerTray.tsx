@@ -43,11 +43,11 @@ export function TokenPickerTray({
   }
 
   return (
-    <div className="pop-in mt-2 flex flex-col gap-3 rounded-xl border-2 border-ink bg-paper p-3 shadow-[0_3px_0_#b59268]">
+    <div className="pop-in mt-2 flex flex-col gap-3 rounded-xl border border-line bg-paper p-3 shadow-sm">
       {/* Preview header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-white/95 shadow-[inset_0_-2px_0_#e5d5bc]">
+          <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-line bg-white/95 shadow-[inset_0_-2px_0_#e5d5bc]">
             <PawnSvg token={token} color={color} size={38} />
           </span>
           <div className="min-w-0">
@@ -99,7 +99,7 @@ export function TokenPickerTray({
                 onClick={() => onChange(spec.id, color)}
                 className={`relative flex flex-col items-center gap-1 rounded-xl border-2 px-1.5 py-2 text-center transition ${
                   selected
-                    ? 'border-ink bg-grass shadow-[0_2px_0_#1f2933]'
+                    ? 'border-felt bg-grass shadow-sm'
                     : 'border-line bg-white/85 hover:border-ink/70 hover:bg-white'
                 }`}
               >
@@ -135,7 +135,7 @@ export function TokenPickerTray({
                 aria-pressed={selected}
                 title={pickText(swatch.name, lang)}
                 onClick={() => onChange(token, swatch.hex)}
-                className={`inline-flex h-7 w-7 items-center justify-center rounded-full border-2 border-ink transition active:scale-90 ${
+                className={`inline-flex h-7 w-7 items-center justify-center rounded-full border border-line transition active:scale-90 ${
                   selected
                     ? 'scale-110 ring-2 ring-gold-bright ring-offset-2 ring-offset-paper'
                     : 'hover:scale-105'

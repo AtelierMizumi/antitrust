@@ -200,8 +200,8 @@ export function tokenWorldOffset(
   // Center small groups cleanly so solo pawns sit dead-center and 4 pawns form a roomy 2×2 cluster.
   if (totalOnTile !== undefined && totalOnTile <= 4) {
     if (totalOnTile <= 1) return { dx: 0, dz: 0 }
-    const spreadX = Math.min(maxX, tile.corner ? 0.34 : tile.width * 0.28)
-    const spreadZ = Math.min(maxZ, tile.corner ? 0.34 : tile.depth * 0.24)
+    const spreadX = Math.min(maxX, tile.corner ? 0.42 : tile.width * 0.28)
+    const spreadZ = Math.min(maxZ, tile.corner ? 0.42 : tile.depth * 0.24)
     if (totalOnTile === 2) {
       return { dx: stackIndex === 0 ? -spreadX : spreadX, dz: 0 }
     }
@@ -274,4 +274,55 @@ export function houseWorldPositions(
     }
   }
   return positions
+}
+
+export interface CenterRect {
+  minX: number
+  maxX: number
+  minZ: number
+  maxZ: number
+}
+
+export const TRAY_HALF_W = 2.45
+export const TRAY_HALF_D = 1.45
+export const TRAY_WALL = 0.2
+
+export interface CenterZones {
+  tray: CenterRect & { x: number; z: number }
+  decks: Array<{ x: number; z: number; scale: number; rect: CenterRect }>
+  city: CenterRect
+}
+
+/** Splits the middle of the board: city behind, dice tray in front, card decks beside them. */
+export function centerZones(layout: BoardLayout): CenterZones {
+  const { innerHalfWidth: w, innerHalfDepth: d } = layout
+  const outerW = TRAY_HALF_W + TRAY_WALL
+  const outerD = TRAY_HALF_D + TRAY_WALL
+  const roomy = w - outerW > 1.5
+  const trayZ = d - outerD - (roomy ? 0.45 : 0.08)
+  const tray = {
+    x: 0,
+    z: trayZ,
+    minX: -outerW,
+    maxX: outerW,
+    minZ: trayZ - outerD,
+    maxZ: trayZ + outerD,
+  }
+  const scale = roomy ? 1 : 0.56
+  const halfX = 0.72 * scale
+  const halfZ = 0.98 * scale
+  const deckX = roomy ? (outerW + w) / 2 : w - halfX - 0.08
+  const deckZ = roomy ? trayZ : tray.minZ - halfZ - 0.1
+  const decks = [-deckX, deckX].map((x) => ({
+    x,
+    z: deckZ,
+    scale,
+    rect: { minX: x - halfX, maxX: x + halfX, minZ: deckZ - halfZ, maxZ: deckZ + halfZ },
+  }))
+  const cityHalfW = roomy ? w - 0.1 : deckX - halfX - 0.05
+  return {
+    tray,
+    decks,
+    city: { minX: -cityHalfW, maxX: cityHalfW, minZ: -d + 0.1, maxZ: tray.minZ - 0.1 },
+  }
 }

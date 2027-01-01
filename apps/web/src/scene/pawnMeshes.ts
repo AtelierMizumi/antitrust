@@ -158,21 +158,21 @@ export function createPawnMesh(token: string, color: string): THREE.Group {
 
   const bodyMat = new THREE.MeshStandardMaterial({
     color,
-    roughness: 0.28,
-    metalness: 0.08,
+    roughness: 0.2,
+    metalness: 0.05,
   })
   const inkMat = new THREE.MeshStandardMaterial({
-    color: '#1F2933',
+    color: '#16233F',
     roughness: 0.58,
     metalness: 0.12,
   })
   const ivoryMat = new THREE.MeshStandardMaterial({
-    color: '#F6EFE2',
+    color: '#F7F8F4',
     roughness: 0.36,
     metalness: 0.04,
   })
   const brassMat = new THREE.MeshStandardMaterial({
-    color: '#F4C05A',
+    color: '#FFC21A',
     roughness: 0.28,
     metalness: 0.52,
   })

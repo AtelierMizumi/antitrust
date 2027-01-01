@@ -14,8 +14,8 @@ export function isBuyable(tile: Tile): tile is BuyableTile {
 }
 
 /** Exact integer unmortgage cost matching packages/engine. */
-export function unmortgageCost(price: number): number {
-  return Math.ceil((price * 11) / 20)
+export function unmortgageCost(price: number, mortgageFee = true): number {
+  return mortgageFee ? Math.ceil((price * 11) / 20) : Math.floor(price / 2)
 }
 
 /** Exact integer mortgage payout matching packages/engine. */
@@ -133,6 +133,7 @@ export function estimateTileRent(
   if (!tile || !st || !isBuyable(tile) || st.owner === null || st.mortgaged) return 0
 
   const owner = st.owner
+  if (state.settings.noRentInJail && state.players[owner]?.inJail) return 0
   if (tile.kind === 'property') {
     const houses = Math.max(0, Math.min(housesOverride ?? st.houses, 5))
     const rung = tile.rent[houses] ?? 0
@@ -281,6 +282,11 @@ export function computeSafetyReserve(
   // Late game with high opponent rents calls for a slightly thicker buffer on smart bots.
   if (difficulty !== 'easy' && stage.opponentMaxRent >= goSalary) {
     raw += Math.floor(stage.opponentMaxRent * 0.12)
+  }
+
+  // Without mortgage as a liquidity safety net, keep a thicker cash buffer.
+  if (!game.state.settings.allowMortgage) {
+    raw *= 1.15
   }
 
   return Math.max(0, Math.round(raw))

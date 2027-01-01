@@ -26,6 +26,7 @@ export function rentDue(game: Game, tileIndex: TileIndex, dice: number): number 
   }
   const owner = tileState.owner
   if (owner === null || tileState.mortgaged) return 0
+  if (game.state.settings.noRentInJail && game.state.players[owner]?.inJail) return 0
 
   if (tile.kind === 'property') {
     const rung = tile.rent[Math.min(tileState.houses, 5)] ?? 0

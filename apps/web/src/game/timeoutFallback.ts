@@ -42,6 +42,8 @@ export function timeoutCommandFor(game: Game, player: PlayerId): Command | null 
     }
     case 'buy':
       return { type: 'decline', player }
+    case 'buyout':
+      return { type: 'declineBuyout', player }
     case 'manage':
       return { type: 'endTurn', player }
     case 'debt':

@@ -1,5 +1,5 @@
 import type { Settings } from '@antitrust/content'
-import { classicBoard, classicDecks, classicMode } from '@antitrust/content'
+import { classicBoard, classicMode, getBoardById, getDecksForBoard } from '@antitrust/content'
 import type { Command, Game, GameEvent, PlayerId } from '@antitrust/engine'
 import { createGame, reseedAfterMigration } from '@antitrust/engine'
 import {
@@ -291,6 +291,9 @@ export class P2pRoomClient {
   private readyPeers = new Set<string>()
   private seatAppearance = new Map<string, TokenAppearance>()
   private warmupScores: WarmupScore[] = []
+  private lobbyModeId: string = classicMode.id
+  private lobbyBoardId: string = classicBoard.id
+  private lobbySettings: Settings = { ...classicMode.settings }
   private lobbyRateMap = new Map<string, number[]>()
   private disconnectTimers = new Map<string, number>()
   private replacedPeers = new Map<string, PlayerId>()
@@ -529,7 +532,9 @@ export class P2pRoomClient {
     actorName: string,
     payload: LobbyActivityPayload,
   ): void {
-    if (payload.kind === 'sync') return
+    if (payload.kind === 'sync' || payload.kind === 'rules' || payload.kind === 'rematchVote') {
+      return
+    }
     const now = Date.now()
     if (payload.kind === 'ready') {
       if (payload.ready) {
@@ -606,6 +611,20 @@ export class P2pRoomClient {
                 kind: 'sync',
                 readyPeers: [...this.readyPeers],
                 diceScores: this.warmupScores,
+                modeId: this.lobbyModeId,
+                boardId: this.lobbyBoardId,
+                settings: this.lobbySettings,
+                ts: Date.now(),
+              }),
+            )
+          } else {
+            this.rtcHost?.send(
+              peerId,
+              makeMessage('lobby:activity', {
+                kind: 'rules',
+                modeId: this.lobbyModeId,
+                boardId: this.lobbyBoardId,
+                settings: this.lobbySettings,
                 ts: Date.now(),
               }),
             )
@@ -684,6 +703,12 @@ export class P2pRoomClient {
         this.callbacks.onReaction?.(payload)
       },
       onLobbyActivity: (payload) => {
+        // Kept here too: this guest may have to host the room later.
+        if (payload.kind === 'rules' || payload.kind === 'sync') {
+          if (payload.modeId) this.lobbyModeId = payload.modeId
+          if (payload.boardId) this.lobbyBoardId = payload.boardId
+          if (payload.settings) this.lobbySettings = { ...payload.settings }
+        }
         this.callbacks.onLobbyActivity?.(payload)
       },
       onReturnToLobby: () => {
@@ -850,6 +875,9 @@ export class P2pRoomClient {
               onReaction: (payload) => {
                 this.callbacks.onReaction?.(payload)
               },
+              onLobbyActivity: (payload) => {
+                this.callbacks.onLobbyActivity?.(payload)
+              },
               onError: (_peerId, code, message) => {
                 this.callbacks.onError?.(code, message, false)
               },
@@ -1010,15 +1038,18 @@ export class P2pRoomClient {
     settings: Settings,
     seed: number,
     modeId: string = classicMode.id,
+    boardId: string = this.lobbyBoardId,
   ): Game | null {
     if (!this.isHost || !this.rtcHost) return null
     const matchSeats = buildOnlineMatchSeats(this.presenceSeats, botSeats, this.seatAppearance)
     if (matchSeats.length < 2) return null
 
+    const board = getBoardById(boardId)
+    const decks = getDecksForBoard(board.id)
     const step = createGame({
       modeId,
-      board: classicBoard,
-      decks: classicDecks,
+      board,
+      decks,
       settings: resolveMatchSettings(settings, matchSeats.length),
       players: matchSeats.map((s, id) => ({
         id,
@@ -1052,6 +1083,9 @@ export class P2pRoomClient {
       },
       onReaction: (payload) => {
         this.callbacks.onReaction?.(payload)
+      },
+      onLobbyActivity: (payload) => {
+        this.callbacks.onLobbyActivity?.(payload)
       },
       onError: (_peerId, code, message) => {
         this.callbacks.onError?.(code, message, false)
@@ -1163,6 +1197,36 @@ export class P2pRoomClient {
       if (!this.hostSession) {
         this.applyHostLobbyActivity(this.peerId, this.displayName || 'Host', payload)
       }
+    } else if (this.peerSession) {
+      this.peerSession.sendLobbyActivity(payload)
+    }
+  }
+
+  setLobbyRules(modeId: string, settings: Settings, boardId: string = this.lobbyBoardId): void {
+    this.lobbyModeId = modeId
+    this.lobbyBoardId = boardId
+    this.lobbySettings = { ...settings }
+    if (!this.isHost || this.hostSession || !this.rtcHost) return
+    const payload: LobbyActivityPayload = {
+      kind: 'rules',
+      modeId: this.lobbyModeId,
+      boardId: this.lobbyBoardId,
+      settings: this.lobbySettings,
+      ts: Date.now(),
+    }
+    this.rtcHost.broadcast(makeMessage('lobby:activity', payload))
+    this.callbacks.onLobbyActivity?.(payload)
+  }
+
+  voteRematch(): void {
+    const payload: LobbyActivityPayload = {
+      kind: 'rematchVote',
+      fromPeerId: this.peerId || null,
+      fromName: this.displayName || 'Player',
+      ts: Date.now(),
+    }
+    if (this.isHost && this.hostSession) {
+      this.hostSession.broadcastLobbyActivity(payload)
     } else if (this.peerSession) {
       this.peerSession.sendLobbyActivity(payload)
     }

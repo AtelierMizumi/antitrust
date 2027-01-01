@@ -13,10 +13,10 @@ interface Piece {
   life: number
 }
 
-const COLORS = ['#FF7A3D', '#F4C05A', '#2B4A3E', '#7CE8AC', '#C22F2F', '#F6EFE2']
+const COLORS = ['#F26D8F', '#F9B7C6', '#D7261E', '#FFC21A']
 
 /**
- * Lightweight canvas confetti celebration overlay rendered during GameOverModal.
+ * Peach-blossom petals thrown from both sides of the screen, rendered during GameOverModal.
  * Respects `prefers-reduced-motion`.
  */
 export function ConfettiOverlay() {
@@ -42,7 +42,7 @@ export function ConfettiOverlay() {
       const angle = fromLeft
         ? -Math.PI * (0.2 + Math.random() * 0.25)
         : -Math.PI * (0.55 + Math.random() * 0.25)
-      const speed = 7 + Math.random() * 10
+      const speed = 14 + Math.random() * 16
       return {
         x: fromLeft ? width * 0.12 : width * 0.88,
         y: height * 0.62,
@@ -52,7 +52,7 @@ export function ConfettiOverlay() {
         h: 4 + Math.random() * 5,
         rot: Math.random() * Math.PI * 2,
         vRot: (Math.random() - 0.5) * 0.22,
-        color: COLORS[idx % COLORS.length] ?? '#FF7A3D',
+        color: COLORS[idx % COLORS.length] ?? '#D7261E',
         life: 1,
       }
     })
@@ -71,8 +71,9 @@ export function ConfettiOverlay() {
       let alive = 0
       for (const p of pieces) {
         if (p.life <= 0) continue
-        p.vy += 0.22
-        p.vx *= 0.992
+        // Petals lose the throw to drag, then sway down at a steady speed.
+        p.vy = p.vy * 0.965 + 0.1
+        p.vx = p.vx * 0.965 + Math.sin(p.y * 0.018 + p.w) * 0.09
         p.x += p.vx
         p.y += p.vy
         p.rot += p.vRot
@@ -85,7 +86,14 @@ export function ConfettiOverlay() {
         ctx.translate(p.x, p.y)
         ctx.rotate(p.rot)
         ctx.fillStyle = p.color
-        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h)
+        ctx.scale(1, 0.45 + Math.abs(Math.sin(p.rot * 1.7)) * 0.55)
+        ctx.beginPath()
+        ctx.moveTo(0, -p.w)
+        ctx.bezierCurveTo(p.w, -p.w * 0.4, p.w * 0.8, p.w * 0.8, p.w * 0.2, p.w)
+        ctx.lineTo(0, p.w * 0.75)
+        ctx.lineTo(-p.w * 0.2, p.w)
+        ctx.bezierCurveTo(-p.w * 0.8, p.w * 0.8, -p.w, -p.w * 0.4, 0, -p.w)
+        ctx.fill()
         ctx.restore()
       }
       if (alive > 0) rafId = requestAnimationFrame(tick)

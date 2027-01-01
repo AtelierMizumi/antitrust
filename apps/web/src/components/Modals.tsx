@@ -1,12 +1,13 @@
 import type { Command, Game, Pending, PlayerId } from '@antitrust/engine'
 import { playerNetWorth } from '@antitrust/engine'
 import { useEffect, useState } from 'react'
+import { deriveMatchAwards, type MatchAwardKind, type MatchStats } from '../game/matchStats'
 import { formatMoney } from '../game/money'
 import { houseRefund, listManagedTiles, unmortgageCost } from '../game/tileActions'
 import type { Lang, TKey } from '../i18n'
 import { pickText, t } from '../i18n'
 import { ConfettiOverlay } from './ConfettiOverlay'
-import { PawnSvg, UiIcon } from './SvgIcons'
+import { PawnSvg, UiIcon, type UiIconName } from './SvgIcons'
 
 interface ManageModalProps {
   game: Game
@@ -40,7 +41,7 @@ export function ManageModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="manage-modal-title"
-      className="fixed inset-0 z-40 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-40 flex items-center justify-center scrim p-4"
     >
       <div className="pop-in paper-card flex max-h-[85vh] w-full max-w-2xl flex-col gap-3 rounded-2xl p-5">
         <div className="flex items-center justify-between border-b-2 border-line pb-3">
@@ -80,7 +81,7 @@ export function ManageModal({
               return (
                 <div
                   key={tileIndex}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-line bg-white/85 p-3"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-white/85 p-3"
                 >
                   <div className="flex items-center gap-2.5">
                     <span
@@ -124,7 +125,10 @@ export function ManageModal({
                             </span>
                             <span className="rounded-md bg-paper-warm px-1.5 py-0.5">
                               {t(lang, 'manage.unmortgageCost', {
-                                amount: formatMoney(unmortgageCost(tile.price), lang),
+                                amount: formatMoney(
+                                  unmortgageCost(tile.price, game.state.settings.mortgageFee),
+                                  lang,
+                                ),
                               })}
                             </span>
                           </>
@@ -240,11 +244,11 @@ export function AuctionModal({ game, auction, player, lang, onCommand }: Auction
       role="dialog"
       aria-modal="true"
       aria-labelledby="auction-modal-title"
-      className="fixed inset-0 z-40 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-40 flex items-center justify-center scrim p-4"
     >
       <div className="pop-in paper-card flex w-full max-w-md flex-col gap-4 rounded-2xl p-5">
         <div className="flex items-start gap-3">
-          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-gold-bright text-ink">
+          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-line bg-gold-bright text-ink">
             <UiIcon name="gavel" className="h-5 w-5" />
           </span>
           <div className="min-w-0">
@@ -290,7 +294,7 @@ export function AuctionModal({ game, auction, player, lang, onCommand }: Auction
                 max={cash}
                 value={bidAmount}
                 onChange={(e) => setBidAmount(Number.parseInt(e.target.value, 10) || 0)}
-                className="tnum rounded-xl border-2 border-ink bg-white px-3 py-2 text-base font-extrabold text-ink focus:outline-none"
+                className="tnum rounded-xl border border-line bg-white px-3 py-2 text-base font-extrabold text-ink focus:outline-none"
               />
             </label>
             {bidAmount < auction.minBid && (
@@ -322,7 +326,7 @@ export function AuctionModal({ game, auction, player, lang, onCommand }: Auction
             </div>
           </div>
         ) : (
-          <div className="rounded-xl border-2 border-line bg-paper-warm p-3 text-center text-sm font-semibold text-ink-soft">
+          <div className="rounded-xl border border-line bg-paper-warm p-3 text-center text-sm font-semibold text-ink-soft">
             {t(lang, 'auction.waitingOthers')}
           </div>
         )}
@@ -352,7 +356,7 @@ export function DebtModal({ game, debt, lang, onCommand }: DebtModalProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="debt-modal-title"
-      className="fixed inset-0 z-40 flex items-center justify-center bg-ink/50 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-40 flex items-center justify-center scrim p-4"
     >
       <div className="pop-in paper-card flex max-h-[85vh] w-full max-w-lg flex-col gap-4 rounded-2xl border-debt-dark p-5">
         <div>
@@ -370,7 +374,7 @@ export function DebtModal({ game, debt, lang, onCommand }: DebtModalProps) {
             return (
               <div
                 key={tileIndex}
-                className="flex items-center justify-between gap-2 rounded-xl border-2 border-line bg-white/85 px-3 py-2"
+                className="flex items-center justify-between gap-2 rounded-xl border border-line bg-white/85 px-3 py-2"
               >
                 <span className="text-sm font-bold text-ink">{pickText(tile.name, lang)}</span>
                 <div className="flex gap-1.5">
@@ -424,11 +428,45 @@ export function DebtModal({ game, debt, lang, onCommand }: DebtModalProps) {
   )
 }
 
+const AWARD_ICON: Record<MatchAwardKind, UiIconName> = {
+  rentMogul: 'cash',
+  masterBuilder: 'build',
+  dealMaker: 'trade',
+  jailbird: 'jail',
+  luckyRoller: 'dice',
+  buyoutShark: 'gavel',
+}
+
+function formatAwardMetric(kind: MatchAwardKind, value: number, lang: Lang): string {
+  switch (kind) {
+    case 'rentMogul':
+      return formatMoney(value, lang)
+    case 'masterBuilder':
+      return t(lang, 'gameover.metric_houses', { n: value })
+    case 'dealMaker':
+      return t(lang, 'gameover.metric_deals', { n: value })
+    case 'jailbird':
+      return t(lang, 'gameover.metric_jails', { n: value })
+    case 'luckyRoller':
+      return t(lang, 'gameover.metric_doubles', { n: value })
+    case 'buyoutShark':
+      return t(lang, 'gameover.metric_buyouts', { n: value })
+  }
+}
+
 interface GameOverModalProps {
   game: Game
   lang: Lang
-  endReason?: 'lastStanding' | 'turnLimit' | 'bankruptcyLimit'
+  endReason?: 'lastStanding' | 'turnLimit' | 'bankruptcyLimit' | 'monopolyWin'
+  stats?: MatchStats
   canPlayAgain?: boolean
+  shuffleRematch?: boolean
+  onToggleShuffleRematch?: () => void
+  isOnline?: boolean
+  rematchVoteCount?: number
+  rematchVoteTotal?: number
+  myVotedRematch?: boolean
+  onVoteRematch?: () => void
   onPlayAgain: () => void
   onBackToLobby: () => void
 }
@@ -437,11 +475,26 @@ export function GameOverModal({
   game,
   lang,
   endReason = 'lastStanding',
+  stats,
   canPlayAgain = true,
+  shuffleRematch = false,
+  onToggleShuffleRematch,
+  isOnline = false,
+  rematchVoteCount = 0,
+  rematchVoteTotal = 0,
+  myVotedRematch = false,
+  onVoteRematch,
   onPlayAgain,
   onBackToLobby,
 }: GameOverModalProps) {
   const winner = game.state.winner !== null ? game.state.players[game.state.winner] : undefined
+  const awards = stats ? deriveMatchAwards(game, stats) : []
+  const tileCounts = new Map<PlayerId, number>()
+  for (const st of game.state.tiles) {
+    if (st.owner !== null) {
+      tileCounts.set(st.owner, (tileCounts.get(st.owner) ?? 0) + 1)
+    }
+  }
   const ranked = [...game.state.players]
     .map((p) => ({ p, worth: playerNetWorth(game, p.id) }))
     .sort((a, b) => {
@@ -455,15 +508,15 @@ export function GameOverModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="gameover-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center scrim p-4"
     >
       <ConfettiOverlay />
-      <div className="pop-in paper-card relative z-10 flex w-full max-w-md flex-col gap-4 rounded-2xl p-6 text-center">
-        <div className="mx-auto inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-gold-bright px-3 py-1 text-xs font-extrabold text-ink">
+      <div className="pop-in paper-card relative z-10 flex max-h-[90vh] w-full max-w-lg flex-col gap-3.5 overflow-y-auto rounded-2xl p-6 text-center">
+        <div className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-line bg-gold-bright px-3 py-1 text-xs font-extrabold text-ink">
           <UiIcon name="win" className="h-4 w-4" />
           <span>{t(lang, 'gameover.title')}</span>
         </div>
-        <div className="flex flex-col items-center gap-1.5">
+        <div className="flex flex-col items-center gap-1">
           {winner && <PawnSvg token={winner.token} color={winner.color} size={46} />}
           <h3 id="gameover-modal-title" className="font-display text-2xl font-extrabold text-ink">
             {t(lang, 'gameover.winner', { name: winner?.name ?? '?' })}
@@ -471,44 +524,146 @@ export function GameOverModal({
           <p className="text-xs font-semibold text-ink-soft">
             {t(lang, `gameover.reason_${endReason}` as TKey)}
           </p>
+          {stats && (
+            <p className="tnum mt-0.5 rounded-full border border-line bg-paper-warm px-3 py-0.5 text-[11px] font-bold text-ink-soft">
+              {t(lang, 'gameover.summaryLine', {
+                board: pickText(game.board.name, lang),
+                turns: Math.max(stats.totalTurns, game.state.turn.index + 1),
+                rent: formatMoney(stats.totalRentVolume, lang),
+              })}
+            </p>
+          )}
         </div>
+
+        {awards.length > 0 && (
+          <div className="flex flex-col gap-1.5 text-left">
+            <div className="text-xs font-bold text-ink-soft">{t(lang, 'gameover.highlights')}</div>
+            <div className="grid grid-cols-2 gap-2">
+              {awards.map((award) => {
+                const holder = game.state.players[award.playerId]
+                if (!holder) return null
+                return (
+                  <div
+                    key={award.kind}
+                    className="flex items-center gap-2 rounded-xl border border-line bg-paper-warm/80 px-2.5 py-2"
+                  >
+                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-ink/30 bg-white text-felt">
+                      <UiIcon name={AWARD_ICON[award.kind]} className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[10px] font-bold text-ink-soft">
+                        {t(lang, `gameover.award_${award.kind}` as TKey)}
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <PawnSvg token={holder.token} color={holder.color} size={14} />
+                        <span className="truncate text-xs font-extrabold text-ink">
+                          {holder.name}
+                        </span>
+                      </div>
+                      <div className="tnum text-[10px] font-extrabold text-felt">
+                        {formatAwardMetric(award.kind, award.value, lang)}
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-col gap-1.5 text-left">
           <div className="text-xs font-bold text-ink-soft">{t(lang, 'gameover.standings')}</div>
-          {ranked.map(({ p, worth }, idx) => (
-            <div
-              key={p.id}
-              className="flex items-center justify-between gap-2 rounded-xl border-2 border-line bg-white/85 px-3 py-2 text-sm"
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="tnum w-5 shrink-0 text-xs font-extrabold text-ink-soft">
-                  #{idx + 1}
-                </span>
-                <PawnSvg token={p.token} color={p.color} size={22} className="shrink-0" />
-                <span className="truncate font-bold text-ink">{p.name}</span>
-              </span>
-              <span className="flex shrink-0 flex-col items-end">
-                <span
-                  className={`tnum font-extrabold ${
-                    p.status === 'bankrupt' ? 'text-debt' : 'text-cash'
-                  }`}
-                >
-                  {p.status === 'bankrupt' ? t(lang, 'panel.bankrupt') : formatMoney(worth, lang)}
-                </span>
-                {p.status !== 'bankrupt' && (
-                  <span className="tnum text-[10px] font-semibold text-ink-soft">
-                    {t(lang, 'trade.cash')}: {formatMoney(p.cash, lang)}
+          {ranked.map(({ p, worth }, idx) => {
+            const pStats = stats?.players[p.id]
+            const tiles = tileCounts.get(p.id) ?? 0
+            return (
+              <div
+                key={p.id}
+                className="flex items-center justify-between gap-2 rounded-xl border border-line bg-white/85 px-3 py-2 text-sm"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="tnum w-5 shrink-0 text-xs font-extrabold text-ink-soft">
+                    #{idx + 1}
                   </span>
-                )}
-              </span>
-            </div>
-          ))}
+                  <PawnSvg token={p.token} color={p.color} size={22} className="shrink-0" />
+                  <span className="min-w-0">
+                    <span className="block truncate font-bold text-ink">{p.name}</span>
+                    {pStats && (
+                      <span className="tnum block text-[10px] font-semibold text-ink-soft">
+                        {t(lang, 'gameover.tilesHeld', { n: tiles })} ·{' '}
+                        {t(lang, 'gameover.rentEarned', {
+                          amount: formatMoney(pStats.rentCollected, lang),
+                        })}
+                      </span>
+                    )}
+                  </span>
+                </span>
+                <span className="flex shrink-0 flex-col items-end">
+                  <span
+                    className={`tnum font-extrabold ${
+                      p.status === 'bankrupt' ? 'text-debt' : 'text-cash'
+                    }`}
+                  >
+                    {p.status === 'bankrupt' ? t(lang, 'panel.bankrupt') : formatMoney(worth, lang)}
+                  </span>
+                  {p.status !== 'bankrupt' && (
+                    <span className="tnum text-[10px] font-semibold text-ink-soft">
+                      {t(lang, 'trade.cash')}: {formatMoney(p.cash, lang)}
+                    </span>
+                  )}
+                </span>
+              </div>
+            )
+          })}
         </div>
+
+        {isOnline && rematchVoteCount > 0 && (
+          <div className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-oak-dark/50 bg-gold-bright/60 px-3 py-1 text-xs font-extrabold text-ink">
+            <UiIcon name="users" className="h-3.5 w-3.5" />
+            <span className="tnum">
+              {t(lang, 'gameover.rematchVotes', {
+                count: rematchVoteCount,
+                total: Math.max(rematchVoteTotal, rematchVoteCount),
+              })}
+            </span>
+          </div>
+        )}
+
+        {canPlayAgain && onToggleShuffleRematch && (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={shuffleRematch}
+            onClick={onToggleShuffleRematch}
+            className={`flex w-full items-center justify-between gap-2 rounded-xl border-2 px-3 py-2 text-xs font-bold transition ${
+              shuffleRematch
+                ? 'border-felt/60 bg-grass/60 text-felt'
+                : 'border-line bg-white/80 text-ink-soft'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <UiIcon name="shuffle" className="h-3.5 w-3.5" />
+              {t(lang, 'gameover.rematchShuffle')}
+            </span>
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${
+                shuffleRematch
+                  ? 'border-felt/50 bg-felt text-paper'
+                  : 'border-line bg-paper-warm text-ink-soft'
+              }`}
+            >
+              {t(lang, shuffleRematch ? 'rules.on' : 'rules.off')}
+            </span>
+          </button>
+        )}
+
         {!canPlayAgain && (
           <p className="rounded-xl border border-line bg-paper-warm px-3 py-2 text-xs font-semibold text-ink-soft">
             {t(lang, 'gameover.waitHost')}
           </p>
         )}
-        <div className="flex gap-2.5 pt-2">
+
+        <div className="flex gap-2.5 pt-1">
           <button
             type="button"
             onClick={onBackToLobby}
@@ -516,7 +671,7 @@ export function GameOverModal({
           >
             {t(lang, 'gameover.back')}
           </button>
-          {canPlayAgain && (
+          {canPlayAgain ? (
             <button
               type="button"
               onClick={onPlayAgain}
@@ -524,6 +679,19 @@ export function GameOverModal({
             >
               {t(lang, 'gameover.again')}
             </button>
+          ) : (
+            onVoteRematch && (
+              <button
+                type="button"
+                disabled={myVotedRematch}
+                onClick={onVoteRematch}
+                className={`btn-tactile flex-1 py-2.5 text-sm ${
+                  myVotedRematch ? 'btn-tactile-felt' : 'btn-tactile-primary'
+                }`}
+              >
+                {t(lang, myVotedRematch ? 'gameover.votedRematch' : 'gameover.voteRematch')}
+              </button>
+            )
           )}
         </div>
       </div>
@@ -575,12 +743,12 @@ export function AuctionResultModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="auction-result-title"
-      className="fixed inset-0 z-40 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-40 flex items-center justify-center scrim p-4"
     >
       <div className="pop-in paper-card flex w-full max-w-md flex-col gap-3.5 rounded-2xl p-5">
         <div className="flex items-start justify-between gap-2 border-b-2 border-line pb-2.5">
           <div className="flex items-center gap-2">
-            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-gold-bright text-ink">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-gold-bright text-ink">
               <UiIcon name="gavel" className="h-4 w-4" />
             </span>
             <div>
@@ -599,7 +767,7 @@ export function AuctionResultModal({
 
         <div
           className={`flex items-center gap-2.5 rounded-xl border-2 px-3 py-2.5 text-sm font-extrabold ${
-            winner ? 'border-ink bg-grass text-felt' : 'border-line bg-paper-warm text-ink-soft'
+            winner ? 'border-felt bg-grass text-felt' : 'border-line bg-paper-warm text-ink-soft'
           }`}
         >
           {winner ? (
@@ -698,7 +866,7 @@ export function PlayerAssetsModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="portfolio-modal-title"
-      className="fixed inset-0 z-40 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-40 flex items-center justify-center scrim p-4"
     >
       <button
         type="button"

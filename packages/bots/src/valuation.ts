@@ -165,6 +165,59 @@ export function chooseBuyOrDecline(
   return { type: 'decline', player }
 }
 
+export function chooseBuyoutOrDecline(
+  game: Game,
+  player: PlayerId,
+  owner: PlayerId,
+  tileIndex: TileIndex,
+  price: number,
+  difficulty: BotDifficulty,
+): Command {
+  const p = game.state.players[player]
+  if (!p || p.cash < price) return { type: 'declineBuyout', player }
+
+  const tile = game.board.tiles[tileIndex]
+  const st = game.state.tiles[tileIndex]
+  if (!tile || !st || !isBuyable(tile)) return { type: 'declineBuyout', player }
+
+  const houseEquity = tile.kind === 'property' ? st.houses * tile.houseCost : 0
+  const own =
+    tile.kind === 'property' ? groupOwnership(game.board, game.state, player, tile.group) : null
+  const completesOwn = Boolean(own && own.size >= 2 && own.mine === own.size - 1)
+  const blocksOpp = Boolean(
+    own && own.size >= 2 && (own.opponents.get(owner) ?? 0) === own.size - 1,
+  )
+  const breaksOppMonopoly =
+    tile.kind === 'property' && ownsWholeGroup(game.board, game.state, owner, tile.group)
+  const isCritical = completesOwn || blocksOpp || breaksOppMonopoly
+  const baseValue = evaluateTileValue(game, player, tileIndex, difficulty) + houseEquity
+  const value = completesOwn ? Math.round(baseValue * 1.6) : baseValue
+
+  const reserve = computeSafetyReserve(game, player, difficulty)
+  const effectiveReserve =
+    isCritical && difficulty !== 'easy'
+      ? Math.round(expectedRentAhead(game, player) * (difficulty === 'hard' ? 0.25 : 0.45))
+      : reserve
+
+  const cashAfter = p.cash - price
+  if (cashAfter < effectiveReserve) {
+    return { type: 'declineBuyout', player }
+  }
+
+  if (
+    isCritical &&
+    (difficulty === 'hard' || cashAfter >= reserve || value >= Math.floor(price * 0.85))
+  ) {
+    return { type: 'buyout', player }
+  }
+
+  if (value >= Math.floor(price * 0.95) && cashAfter >= Math.round(reserve * 1.25)) {
+    return { type: 'buyout', player }
+  }
+
+  return { type: 'declineBuyout', player }
+}
+
 export function chooseAuctionBid(
   game: Game,
   player: PlayerId,
@@ -270,10 +323,30 @@ export function chooseJailAction(
     stage.opponentMaxRent >= Math.round(goSalary * 1.5) ||
     stage.ownedFraction >= 0.7
 
-  if (profile.lateJailShelter && dangerHigh) {
-    // Attempt 0 or 1: shelter in jail instead of paying to step on hotels.
-    if (p.jailAttempts < 2 && roll) return roll
-    // Attempt 2: use jail card to avoid paying the forced fine on a third miss.
+  const maxAttempts = game.state.settings.maxJailTurns
+  let ownsHighValueAssets = false
+  if (game.state.settings.noRentInJail) {
+    let unmortgagedCount = 0
+    for (const [idx, tile] of game.board.tiles.entries()) {
+      const st = game.state.tiles[idx]
+      if (!st || st.owner !== player || !isBuyable(tile) || st.mortgaged) continue
+      unmortgagedCount += 1
+      if (tile.kind === 'property' && st.houses > 0) {
+        ownsHighValueAssets = true
+        break
+      }
+      if (tile.kind === 'property' && ownsWholeGroup(game.board, game.state, player, tile.group)) {
+        ownsHighValueAssets = true
+        break
+      }
+    }
+    if (unmortgagedCount >= 3) ownsHighValueAssets = true
+  }
+
+  if (profile.lateJailShelter && dangerHigh && !ownsHighValueAssets) {
+    // Shelter in jail instead of paying to step on hotels until the final attempt.
+    if (p.jailAttempts < maxAttempts - 1 && roll) return roll
+    // On the last attempt, use jail card to avoid paying the forced fine.
     if (useCard) return useCard
     if (roll) return roll
     return payFine ?? legal[0] ?? null
@@ -336,7 +409,7 @@ export function chooseManageAction(
     for (const cmd of monopolyUnmortgages) {
       const tile = game.board.tiles[cmd.tile]
       if (!tile || !isBuyable(tile)) continue
-      const cost = unmortgageCost(tile.price)
+      const cost = unmortgageCost(tile.price, game.state.settings.mortgageFee)
       if (p.cash - cost >= Math.round(reserve * 0.6) && cost < bestCost) {
         best = cmd
         bestCost = cost
@@ -371,7 +444,7 @@ export function chooseManageAction(
     for (const cmd of unmortgages) {
       const tile = game.board.tiles[cmd.tile]
       if (!tile || !isBuyable(tile)) continue
-      const cost = unmortgageCost(tile.price)
+      const cost = unmortgageCost(tile.price, game.state.settings.mortgageFee)
       if (p.cash - cost >= Math.round(reserve * 1.25)) {
         const val = evaluateTileValue(game, player, cmd.tile, difficulty)
         if (val > bestValue) {
@@ -555,7 +628,10 @@ function evaluateBundleTiles(
     let val = evaluateTileValue(game, evaluator, idx, difficulty)
     if (st?.mortgaged) {
       // Recipient takes on the unmortgage debt burden to activate the tile.
-      val = Math.max(Math.round(tile.price * 0.2), val - unmortgageCost(tile.price))
+      val = Math.max(
+        Math.round(tile.price * 0.2),
+        val - unmortgageCost(tile.price, game.state.settings.mortgageFee),
+      )
     }
     total += val
   }
@@ -690,6 +766,7 @@ export function chooseTradeProposal(
   player: PlayerId,
   difficulty: BotDifficulty,
 ): Command | null {
+  if (!game.state.settings.allowTrading) return null
   if (difficulty === 'easy') return null
   if ((game.state.turnTrades ?? 0) > 0) return null
 

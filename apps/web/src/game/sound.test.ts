@@ -23,6 +23,7 @@ describe('soundForEvents', () => {
     expect(mapCase([{ type: 'bought', player: 0, tile: 1, price: 60, via: 'buy' }])).toBe('buy')
     expect(mapCase([{ type: 'auctionStarted', tile: 1, eligible: [0, 1] }])).toBe('gavel')
     expect(mapCase([{ type: 'auctionWon', player: 1, tile: 1, amount: 70 }])).toBe('gavel')
+    expect(mapCase([{ type: 'boughtOut', buyer: 0, seller: 1, tile: 1, price: 120 }])).toBe('gavel')
     expect(mapCase([{ type: 'jailed', player: 0, reason: 'tile' }])).toBe('jail')
     expect(mapCase([{ type: 'bankrupt', player: 0, creditor: 'bank' }])).toBe('bankrupt')
     expect(
@@ -31,6 +32,21 @@ describe('soundForEvents', () => {
         { type: 'gameEnded', winner: 0, reason: 'lastStanding' },
       ]),
     ).toBe('win')
+  })
+})
+
+describe('soundForEvents covers the quieter moments too', () => {
+  it.each<[GameEvent, string]>([
+    [{ type: 'built', player: 0, tile: 1, houses: 1 }, 'build'],
+    [{ type: 'soldHouses', player: 0, tile: 1, houses: 0 }, 'sell'],
+    [{ type: 'mortgaged', player: 0, tile: 1 }, 'mortgage'],
+    [{ type: 'unmortgaged', player: 0, tile: 1 }, 'redeem'],
+    [{ type: 'bid', player: 0, amount: 40 }, 'bid'],
+    [{ type: 'bid', player: 0, amount: 'pass' }, 'bid'],
+    [{ type: 'debt', player: 0, creditor: 'bank', amount: 90 }, 'debt'],
+    [{ type: 'tradeRejected', tradeId: 1, from: 0, to: 1 }, 'refuse'],
+  ])('%o', (event, effect) => {
+    expect(soundForEvents([event])).toBe(effect)
   })
 })
 

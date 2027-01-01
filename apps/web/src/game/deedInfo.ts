@@ -16,6 +16,11 @@ export interface PropertyDeedInfo {
   houseCost: number
   owner: PlayerState | null
   mortgaged: boolean
+  rentBlockedByJail: boolean
+  allowMortgage: boolean
+  mortgageFee: boolean
+  allowBuyout: boolean
+  buyoutPrice: number | null
   houses: number
   ownsFullSet: boolean
   doubleRentOnFullSet: boolean
@@ -37,6 +42,11 @@ export interface RailDeedInfo {
   unmortgageCost: number
   owner: PlayerState | null
   mortgaged: boolean
+  rentBlockedByJail: boolean
+  allowMortgage: boolean
+  mortgageFee: boolean
+  allowBuyout: boolean
+  buyoutPrice: number | null
   ownedInGroup: number
   rentLadder: [number, number, number, number]
   activeCount: number
@@ -51,6 +61,11 @@ export interface UtilityDeedInfo {
   unmortgageCost: number
   owner: PlayerState | null
   mortgaged: boolean
+  rentBlockedByJail: boolean
+  allowMortgage: boolean
+  mortgageFee: boolean
+  allowBuyout: boolean
+  buyoutPrice: number | null
   ownedInGroup: number
   multipliers: [number, number]
 }
@@ -145,6 +160,12 @@ export function getDeedInfo(game: Game, tileIndex: TileIndex): DeedInfo | null {
   if (!tile || !st) return null
 
   const owner = st.owner !== null ? (game.state.players[st.owner] ?? null) : null
+  const rentBlockedByJail = Boolean(
+    owner !== null && game.state.settings.noRentInJail && owner.inJail,
+  )
+  const allowMortgage = game.state.settings.allowMortgage
+  const mortgageFee = game.state.settings.mortgageFee
+  const allowBuyout = game.state.settings.allowBuyout
 
   switch (tile.kind) {
     case 'property': {
@@ -152,6 +173,10 @@ export function getDeedInfo(game: Game, tileIndex: TileIndex): DeedInfo | null {
       const ownsFullSet = owner !== null && ownsWholeGroup(game, owner.id, tile.group)
       const doubleRentOnFullSet = game.state.settings.doubleRentOnFullSet
       const base = tile.rent[0] ?? 0
+      const buyoutPrice =
+        allowBuyout && owner !== null && !st.mortgaged && st.houses < 5
+          ? 2 * (tile.price + st.houses * tile.houseCost)
+          : null
       return {
         kind: 'property',
         tileIndex,
@@ -160,10 +185,15 @@ export function getDeedInfo(game: Game, tileIndex: TileIndex): DeedInfo | null {
         groupColor: group?.color ?? '#8B5A3C',
         price: tile.price,
         mortgageValue: Math.floor(tile.price / 2),
-        unmortgageCost: unmortgageCost(tile.price),
+        unmortgageCost: unmortgageCost(tile.price, mortgageFee),
         houseCost: tile.houseCost,
         owner,
         mortgaged: st.mortgaged,
+        rentBlockedByJail,
+        allowMortgage,
+        mortgageFee,
+        allowBuyout,
+        buyoutPrice,
         houses: st.houses,
         ownsFullSet,
         doubleRentOnFullSet,
@@ -173,42 +203,59 @@ export function getDeedInfo(game: Game, tileIndex: TileIndex): DeedInfo | null {
           houses: [tile.rent[1] ?? 0, tile.rent[2] ?? 0, tile.rent[3] ?? 0, tile.rent[4] ?? 0],
           hotel: tile.rent[5] ?? 0,
         },
-        activeRung: propertyActiveRung(
-          owner !== null,
-          st.mortgaged,
-          st.houses,
-          ownsFullSet,
-          doubleRentOnFullSet,
-        ),
+        activeRung: rentBlockedByJail
+          ? 'none'
+          : propertyActiveRung(
+              owner !== null,
+              st.mortgaged,
+              st.houses,
+              ownsFullSet,
+              doubleRentOnFullSet,
+            ),
       }
     }
     case 'rail': {
       const ownedInGroup = owner !== null ? countOwnedInGroup(game, owner.id, tile.group) : 0
+      const buyoutPrice = allowBuyout && owner !== null && !st.mortgaged ? 2 * tile.price : null
       return {
         kind: 'rail',
         tileIndex,
         name: tile.name,
         price: tile.price,
         mortgageValue: Math.floor(tile.price / 2),
-        unmortgageCost: unmortgageCost(tile.price),
+        unmortgageCost: unmortgageCost(tile.price, mortgageFee),
         owner,
         mortgaged: st.mortgaged,
+        rentBlockedByJail,
+        allowMortgage,
+        mortgageFee,
+        allowBuyout,
+        buyoutPrice,
         ownedInGroup,
         rentLadder: [tile.rent[0] ?? 0, tile.rent[1] ?? 0, tile.rent[2] ?? 0, tile.rent[3] ?? 0],
-        activeCount: owner === null || st.mortgaged ? 0 : Math.min(Math.max(ownedInGroup, 1), 4),
+        activeCount:
+          owner === null || st.mortgaged || rentBlockedByJail
+            ? 0
+            : Math.min(Math.max(ownedInGroup, 1), 4),
       }
     }
     case 'utility': {
       const ownedInGroup = owner !== null ? countOwnedInGroup(game, owner.id, tile.group) : 0
+      const buyoutPrice = allowBuyout && owner !== null && !st.mortgaged ? 2 * tile.price : null
       return {
         kind: 'utility',
         tileIndex,
         name: tile.name,
         price: tile.price,
         mortgageValue: Math.floor(tile.price / 2),
-        unmortgageCost: unmortgageCost(tile.price),
+        unmortgageCost: unmortgageCost(tile.price, mortgageFee),
         owner,
         mortgaged: st.mortgaged,
+        rentBlockedByJail,
+        allowMortgage,
+        mortgageFee,
+        allowBuyout,
+        buyoutPrice,
         ownedInGroup,
         multipliers: [4, 10],
       }

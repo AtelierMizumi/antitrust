@@ -1,7 +1,7 @@
 import { classicBoard, classicDecks, classicMode } from '@antitrust/content'
 import { apply, createGame, type Game, type GameEvent } from '@antitrust/engine'
 import { describe, expect, it } from 'vitest'
-import { diceSettleDurationMs, planChoreography } from './choreography'
+import { diceSettleDurationMs, moveCue, planChoreography } from './choreography'
 
 function makeGame(seed = 42): Game {
   return createGame({
@@ -425,5 +425,22 @@ describe('planChoreography', () => {
       expect(cardStep.gate).toBe('cardPeel')
       expect(cardStep.displayGame.state.players[0]?.pos).toBe(7)
     }
+  })
+})
+
+describe('moveCue', () => {
+  it('pays salary only when the engine did', () => {
+    const moved = { type: 'moved', player: 0, from: 22, to: 3, passedGo: true } as const
+    expect(moveCue([{ type: 'cash', player: 0, amount: 200, reason: 'salary' }, moved])).toEqual({
+      salary: true,
+      forward: true,
+    })
+  })
+
+  it('stays quiet for a card that walks back across Start', () => {
+    expect(moveCue([{ type: 'moved', player: 0, from: 2, to: 23, passedGo: false }])).toEqual({
+      salary: false,
+      forward: false,
+    })
   })
 })

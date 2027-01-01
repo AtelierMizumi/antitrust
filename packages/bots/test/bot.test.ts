@@ -1,13 +1,23 @@
-import { type Board, classicBoard, classicDecks, classicMode } from '@antitrust/content'
+import {
+  type Board,
+  classicBoard,
+  classicDecks,
+  classicMode,
+  getDecksForBoard,
+  mini24Board,
+  saigonBoard,
+} from '@antitrust/content'
 import { apply, createGame, type Game, hashState, type Pending } from '@antitrust/engine'
 import { describe, expect, it } from 'vitest'
 import {
   type BotDifficulty,
   botCommand,
+  chooseTradeProposal,
   computeSafetyReserve,
   evaluateTileValue,
   expectedRentAhead,
 } from '../src'
+import { unmortgageCost } from '../src/economy'
 
 function makeGame(
   playerCount = 3,
@@ -493,5 +503,211 @@ describe('jail strategy', () => {
     mustPlayer(game, 0).jailCards = 1
     const jail2 = setPending(game, [{ id: 44, kind: 'jail', player: 0 }])
     expect(botCommand(jail2, 0, 'hard')).toEqual({ type: 'useJailCard', player: 0 })
+  })
+})
+
+describe('custom rules adaptation', () => {
+  it('increases safety reserve and avoids mortgage when allowMortgage=false', () => {
+    const base = makeGame(2)
+    const noMort = makeGame(2)
+    noMort.state.settings.allowMortgage = false
+    expect(computeSafetyReserve(noMort, 0, 'hard')).toBeGreaterThan(
+      computeSafetyReserve(base, 0, 'hard'),
+    )
+  })
+
+  it('ignores jailed owners in expectedRentAhead and exits jail early when noRentInJail=true', () => {
+    const game = makeGame(2)
+    game.state.settings.noRentInJail = true
+    for (const idx of [6, 8, 9]) {
+      mustTile(game, idx).owner = 1
+      mustTile(game, idx).houses = 3
+    }
+    const threatFree = expectedRentAhead(game, 0)
+    mustPlayer(game, 1).inJail = true
+    const threatJailed = expectedRentAhead(game, 0)
+    expect(threatJailed).toBeLessThan(threatFree)
+
+    // Bot holding a developed group leaves jail early instead of sheltering when noRentInJail=true
+    const jailGame = makeGame(2)
+    jailGame.state.settings.noRentInJail = true
+    mustPlayer(jailGame, 0).inJail = true
+    mustPlayer(jailGame, 0).pos = 10
+    mustPlayer(jailGame, 0).cash = 800
+    for (const [idx, tile] of jailGame.board.tiles.entries()) {
+      if (tile.kind === 'property' || tile.kind === 'rail' || tile.kind === 'utility') {
+        mustTile(jailGame, idx).owner = 1
+        if (idx === 16 || idx === 18 || idx === 19) mustTile(jailGame, idx).houses = 4
+      }
+    }
+    for (const idx of [6, 8, 9]) {
+      mustTile(jailGame, idx).owner = 0
+      mustTile(jailGame, idx).houses = 2
+    }
+    const jailPending = setPending(jailGame, [{ id: 50, kind: 'jail', player: 0 }])
+    expect(botCommand(jailPending, 0, 'hard')).toEqual({ type: 'payJailFine', player: 0 })
+  })
+
+  it('disables trade proposals when allowTrading=false and uses mortgageFee flag', () => {
+    const game = makeGame(2)
+    game.state.settings.allowTrading = false
+    mustTile(game, 16).owner = 0
+    mustTile(game, 19).owner = 0
+    mustTile(game, 18).owner = 1
+    const manageGame = setPending(game, [{ id: 51, kind: 'manage', player: 0 }])
+    expect(chooseTradeProposal(manageGame, 0, 'hard')).toBeNull()
+
+    expect(unmortgageCost(101, false)).toBe(50)
+    expect(unmortgageCost(101, true)).toBe(56)
+  })
+
+  it('runs a full 3-bot match cleanly under extreme custom rules with exact conservation', () => {
+    let game = createGame({
+      modeId: 'extreme',
+      board: classicBoard,
+      decks: classicDecks,
+      settings: {
+        ...classicMode.settings,
+        maxPlayers: 3,
+        allowMortgage: false,
+        mortgageFee: false,
+        noRentInJail: true,
+        allowTrading: false,
+        randomizeTurnOrder: true,
+        requireMonopolyToBuild: false,
+        startingProperties: 2,
+        monopolyWinCount: 2,
+        bankruptcyAssets: 'bank',
+        snakeEyesBonus: 200,
+        firstLapNoBuy: true,
+        tripleDoublesToJail: false,
+        maxJailTurns: 1,
+        turnLimit: 120,
+      },
+      players: [
+        { id: 0, name: 'B0', isBot: true },
+        { id: 1, name: 'B1', isBot: true },
+        { id: 2, name: 'B2', isBot: true },
+      ],
+      seed: 2026,
+    }).game
+
+    for (let step = 0; step < 500 && game.state.winner === null; step++) {
+      const auction = game.state.pending.find((p) => p.kind === 'auction')
+      const actor = auction
+        ? auction.eligible.find((id) => auction.responses[id] === undefined)
+        : game.state.pending.find((p) => 'player' in p)?.player
+      const pid = actor ?? game.state.turn.player
+      const cmd = botCommand(game, pid, 'hard')
+      expect(cmd).not.toBeNull()
+      if (!cmd) break
+      game = apply(game, cmd).game
+      const sum = game.state.players.reduce((a, p) => a + p.cash, 0)
+      expect(sum + game.state.pot + game.state.bank).toBe(0)
+    }
+    expect(game.state.winner).not.toBeNull()
+  })
+
+  it('completes full 3-bot matches on saigonBoard and mini24Board with exact conservation', () => {
+    for (const board of [saigonBoard, mini24Board]) {
+      let game = createGame({
+        modeId: 'quick',
+        board,
+        decks: getDecksForBoard(board.id),
+        settings: { ...classicMode.settings, maxPlayers: 3, turnLimit: 80 },
+        players: [
+          { id: 0, name: 'B0', isBot: true },
+          { id: 1, name: 'B1', isBot: true },
+          { id: 2, name: 'B2', isBot: true },
+        ],
+        seed: 909,
+      }).game
+
+      for (let step = 0; step < 500 && game.state.winner === null; step++) {
+        const auction = game.state.pending.find((p) => p.kind === 'auction')
+        const actor = auction
+          ? auction.eligible.find((id) => auction.responses[id] === undefined)
+          : game.state.pending.find((p) => 'player' in p)?.player
+        const pid = actor ?? game.state.turn.player
+        const cmd = botCommand(game, pid, 'normal')
+        expect(cmd).not.toBeNull()
+        if (!cmd) break
+        game = apply(game, cmd).game
+        const sum = game.state.players.reduce((a, p) => a + p.cash, 0)
+        expect(sum + game.state.pot + game.state.bank).toBe(0)
+      }
+      expect(game.state.winner).not.toBeNull()
+    }
+  })
+
+  it('handles buyout decisions strategically and finishes a full 3-bot allowBuyout match', () => {
+    // Completes own monopoly with healthy cash -> buyout
+    const ownGame = makeGame(2)
+    ownGame.state.settings.allowBuyout = true
+    mustTile(ownGame, 16).owner = 0
+    mustTile(ownGame, 19).owner = 0
+    mustTile(ownGame, 18).owner = 1
+    mustPlayer(ownGame, 0).cash = 1200
+    const ownPending = setPending(ownGame, [
+      { id: 80, kind: 'buyout', player: 0, owner: 1, tile: 18, price: 360 },
+    ])
+    expect(botCommand(ownPending, 0, 'hard')).toEqual({ type: 'buyout', player: 0 })
+
+    // Breaks opponent monopoly with healthy cash -> buyout
+    const breakGame = makeGame(2)
+    breakGame.state.settings.allowBuyout = true
+    mustTile(breakGame, 16).owner = 1
+    mustTile(breakGame, 18).owner = 1
+    mustTile(breakGame, 19).owner = 1
+    mustPlayer(breakGame, 0).cash = 1500
+    const breakPending = setPending(breakGame, [
+      { id: 81, kind: 'buyout', player: 0, owner: 1, tile: 18, price: 360 },
+    ])
+    expect(botCommand(breakPending, 0, 'hard')).toEqual({ type: 'buyout', player: 0 })
+
+    // Low cash on non-critical tile -> declineBuyout
+    const lowGame = makeGame(2)
+    lowGame.state.settings.allowBuyout = true
+    mustTile(lowGame, 1).owner = 1
+    mustPlayer(lowGame, 0).cash = 130
+    const lowPending = setPending(lowGame, [
+      { id: 82, kind: 'buyout', player: 0, owner: 1, tile: 1, price: 120 },
+    ])
+    expect(botCommand(lowPending, 0, 'normal')).toEqual({ type: 'declineBuyout', player: 0 })
+
+    // Full 3-bot simulation with allowBuyout enabled
+    let sim = createGame({
+      modeId: 'buyout-sim',
+      board: classicBoard,
+      decks: classicDecks,
+      settings: {
+        ...classicMode.settings,
+        maxPlayers: 3,
+        startingCash: 2200,
+        allowBuyout: true,
+        turnLimit: 80,
+      },
+      players: [
+        { id: 0, name: 'B0', isBot: true },
+        { id: 1, name: 'B1', isBot: true },
+        { id: 2, name: 'B2', isBot: true },
+      ],
+      seed: 31415,
+    }).game
+
+    for (let step = 0; step < 500 && sim.state.winner === null; step++) {
+      const auction = sim.state.pending.find((p) => p.kind === 'auction')
+      const actor = auction
+        ? auction.eligible.find((id) => auction.responses[id] === undefined)
+        : sim.state.pending.find((p) => 'player' in p)?.player
+      const pid = actor ?? sim.state.turn.player
+      const cmd = botCommand(sim, pid, 'hard')
+      expect(cmd).not.toBeNull()
+      if (!cmd) break
+      sim = apply(sim, cmd).game
+      const sum = sim.state.players.reduce((a, p) => a + p.cash, 0)
+      expect(sum + sim.state.pot + sim.state.bank).toBe(0)
+    }
+    expect(sim.state.winner).not.toBeNull()
   })
 })

@@ -78,7 +78,7 @@ export function ChatDrawer({
       role="dialog"
       aria-modal="true"
       aria-labelledby="chat-drawer-title"
-      className="fixed inset-0 z-40 flex justify-end bg-ink/40 backdrop-blur-[2px]"
+      className="fixed inset-0 z-40 flex justify-end scrim"
     >
       <button
         type="button"
@@ -177,7 +177,7 @@ export function ChatDrawer({
             onChange={(e) => setDraft(e.target.value)}
             placeholder={t(lang, 'chat.placeholder')}
             aria-label={t(lang, 'chat.placeholder')}
-            className="min-w-0 flex-1 rounded-xl border-2 border-line bg-white/95 px-3 py-2 text-sm font-medium text-ink focus:border-ink focus:outline-none"
+            className="min-w-0 flex-1 rounded-xl border border-line bg-white/95 px-3 py-2 text-sm font-medium text-ink focus:border-ink focus:outline-none"
           />
           <button
             type="submit"

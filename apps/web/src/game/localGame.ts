@@ -1,6 +1,6 @@
 import { botCommand } from '@antitrust/bots'
 import type { Settings } from '@antitrust/content'
-import { classicBoard, classicDecks, classicMode } from '@antitrust/content'
+import { classicBoard, classicMode, getBoardById, getDecksForBoard } from '@antitrust/content'
 import type { Command, Game, PlayerId, Step } from '@antitrust/engine'
 import { apply, createGame, legalMoves } from '@antitrust/engine'
 import type { BotDifficulty, Seat } from './types'
@@ -19,7 +19,10 @@ export function startLocalGame(
   settings: Settings,
   seed: number,
   modeId: string = classicMode.id,
+  boardId: string = classicBoard.id,
 ): StartResult {
+  const board = getBoardById(boardId)
+  const decks = getDecksForBoard(board.id)
   const players = seats.map((seat, id) => ({
     id,
     name: seat.name,
@@ -29,8 +32,8 @@ export function startLocalGame(
   }))
   const step = createGame({
     modeId,
-    board: classicBoard,
-    decks: classicDecks,
+    board,
+    decks,
     settings: {
       ...settings,
       maxPlayers: Math.min(30, Math.max(settings.maxPlayers, players.length)),

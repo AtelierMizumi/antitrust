@@ -95,4 +95,16 @@ describe('pickHeadlineIndex', () => {
     ]
     expect(pickHeadlineIndex(mixed)).toBe(1)
   })
+
+  it('emits celebrate/ouch on boughtOut and ranks it at headline priority 3', () => {
+    const evs: GameEvent[] = [
+      { type: 'diceRolled', player: 0, dice: [1, 2], doubles: false },
+      { type: 'boughtOut', buyer: 0, seller: 1, tile: 3, price: 240 },
+    ]
+    expect(extractReactions(evs, 40)).toEqual([
+      { id: 'r-40', player: 0, kind: 'celebrate', amount: 240 },
+      { id: 'r-41', player: 1, kind: 'ouch', amount: 240 },
+    ])
+    expect(pickHeadlineIndex(evs)).toBe(1)
+  })
 })

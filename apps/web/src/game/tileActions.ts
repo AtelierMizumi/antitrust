@@ -14,9 +14,9 @@ export interface TileActionCheck {
   reasonKey: string | null
 }
 
-/** Half the price, plus a 10% fee rounded up (exact integer arithmetic). */
-export function unmortgageCost(price: number): number {
-  return Math.ceil((price * 11) / 20)
+/** Half the price, plus a 10% fee rounded up when `mortgageFee` is enabled (exact integer math). */
+export function unmortgageCost(price: number, mortgageFee = true): number {
+  return mortgageFee ? Math.ceil((price * 11) / 20) : Math.floor(price / 2)
 }
 
 /** Selling a house refunds half its cost. */
@@ -37,6 +37,18 @@ function groupTiles(game: Game, group: string): TileIndex[] {
   return out
 }
 
+function ownedGroupTiles(game: Game, player: PlayerId, group: string): TileIndex[] {
+  return groupTiles(game, group).filter((i) => game.state.tiles[i]?.owner === player)
+}
+
+function ownedHousesInGroup(game: Game, player: PlayerId, group: string): number[] {
+  return ownedGroupTiles(game, player, group).map((i) => game.state.tiles[i]?.houses ?? 0)
+}
+
+function ownedGroupHasMortgage(game: Game, player: PlayerId, group: string): boolean {
+  return ownedGroupTiles(game, player, group).some((i) => game.state.tiles[i]?.mortgaged)
+}
+
 export function housesInGroup(game: Game, group: string): number[] {
   return groupTiles(game, group).map((i) => game.state.tiles[i]?.houses ?? 0)
 }
@@ -55,17 +67,19 @@ function checkBuild(game: Game, player: PlayerId, tileIndex: TileIndex): TileAct
   if (!tile || !tileState) return { ok: false, reasonKey: 'manage.r_notOwned' }
   if (tile.kind !== 'property') return { ok: false, reasonKey: 'manage.r_notStreet' }
   if (tileState.owner !== player) return { ok: false, reasonKey: 'manage.r_notOwned' }
-  if (!ownsWholeGroup(game, player, tile.group)) {
+  if (game.state.settings.requireMonopolyToBuild && !ownsWholeGroup(game, player, tile.group)) {
     return { ok: false, reasonKey: 'manage.r_fullSetNeeded' }
   }
-  if (groupHasMortgage(game, tile.group)) return { ok: false, reasonKey: 'manage.r_groupMortgaged' }
+  if (ownedGroupHasMortgage(game, player, tile.group)) {
+    return { ok: false, reasonKey: 'manage.r_groupMortgaged' }
+  }
   if (tileState.houses >= 5) return { ok: false, reasonKey: 'manage.r_maxHouses' }
   const player_ = game.state.players[player]
   if (!player_ || player_.cash < tile.houseCost) {
     return { ok: false, reasonKey: 'manage.r_cantAfford' }
   }
   if (game.state.settings.evenBuild) {
-    const min = Math.min(...housesInGroup(game, tile.group))
+    const min = Math.min(...ownedHousesInGroup(game, player, tile.group))
     if (tileState.houses > min) return { ok: false, reasonKey: 'manage.r_evenBuild' }
   }
   return { ok: true, reasonKey: null }
@@ -79,7 +93,7 @@ function checkSell(game: Game, player: PlayerId, tileIndex: TileIndex): TileActi
   if (tileState.owner !== player) return { ok: false, reasonKey: 'manage.r_notOwned' }
   if (tileState.houses === 0) return { ok: false, reasonKey: 'manage.r_noHouses' }
   if (game.state.settings.evenBuild) {
-    const max = Math.max(...housesInGroup(game, tile.group))
+    const max = Math.max(...ownedHousesInGroup(game, player, tile.group))
     if (tileState.houses < max) return { ok: false, reasonKey: 'manage.r_evenBuildMax' }
   }
   return { ok: true, reasonKey: null }
@@ -100,8 +114,11 @@ function checkMortgage(game: Game, player: PlayerId, tileIndex: TileIndex): Tile
     return { ok: false, reasonKey: 'manage.r_notOwned' }
   }
   if (tileState.owner !== player) return { ok: false, reasonKey: 'manage.r_notOwned' }
+  if (!game.state.settings.allowMortgage) {
+    return { ok: false, reasonKey: 'manage.r_mortgageDisabled' }
+  }
   if (tileState.mortgaged) return { ok: false, reasonKey: 'manage.r_mortgaged' }
-  if (tile.kind === 'property' && housesInGroup(game, tile.group).some((h) => h > 0)) {
+  if (tile.kind === 'property' && ownedHousesInGroup(game, player, tile.group).some((h) => h > 0)) {
     return { ok: false, reasonKey: 'manage.r_hasHouses' }
   }
   return { ok: true, reasonKey: null }
@@ -124,7 +141,7 @@ function checkUnmortgage(game: Game, player: PlayerId, tileIndex: TileIndex): Ti
   if (tileState.owner !== player) return { ok: false, reasonKey: 'manage.r_notOwned' }
   if (!tileState.mortgaged) return { ok: false, reasonKey: 'manage.r_notMortgaged' }
   const player_ = game.state.players[player]
-  if (!player_ || player_.cash < unmortgageCost(tile.price)) {
+  if (!player_ || player_.cash < unmortgageCost(tile.price, game.state.settings.mortgageFee)) {
     return { ok: false, reasonKey: 'manage.r_cantAfford' }
   }
   return { ok: true, reasonKey: null }

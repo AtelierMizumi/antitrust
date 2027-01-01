@@ -527,4 +527,60 @@ describe('HostSession and PeerSession', () => {
       ts: 5005,
     })
   })
+
+  it('relays stamped rematchVote lobby:activity messages inside HostSession', () => {
+    const init = createGame({
+      modeId: classicMode.id,
+      board: classicBoard,
+      decks: classicDecks,
+      settings: classicMode.settings,
+      players: [
+        { id: 0, name: 'Host' },
+        { id: 1, name: 'Guest' },
+      ],
+      seed: 123,
+    })
+    const seats: Seat[] = [
+      { peerId: 'peer_host_1', name: 'Host', isHost: true, isBot: false, playerId: 0 },
+      { peerId: 'peer_guest_2', name: 'Guest', isHost: false, isBot: false, playerId: 1 },
+    ]
+    const broadcasts: Message[] = []
+    const hostSeen: unknown[] = []
+    const host = new HostSession({
+      game: init.game,
+      seats,
+      now: () => 9999,
+      transport: {
+        send() {},
+        broadcast(msg) {
+          broadcasts.push(msg)
+        },
+      },
+      onLobbyActivity(payload) {
+        hostSeen.push(payload)
+      },
+    })
+
+    host.handleMessage(
+      'peer_guest_2',
+      makeMessage('lobby:activity', {
+        kind: 'rematchVote',
+        fromPeerId: 'spoofed',
+        fromName: 'Fake',
+        ts: 1,
+      }),
+    )
+
+    expect(hostSeen).toEqual([
+      { kind: 'rematchVote', fromPeerId: 'peer_guest_2', fromName: 'Guest', ts: 9999 },
+    ])
+    expect(broadcasts).toEqual([
+      makeMessage('lobby:activity', {
+        kind: 'rematchVote',
+        fromPeerId: 'peer_guest_2',
+        fromName: 'Guest',
+        ts: 9999,
+      }),
+    ])
+  })
 })

@@ -16,8 +16,8 @@
     "@antitrust/content": "workspace:*",
     "@antitrust/engine": "workspace:*",
     "@antitrust/net": "workspace:*",
-    "@fontsource-variable/nunito": "^5.3.1",
-    "@fontsource-variable/plus-jakarta-sans": "^6.0.0",
+    "@fontsource-variable/archivo": "^6.0.2",
+    "cannon-es": "^0.20.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.188.0"

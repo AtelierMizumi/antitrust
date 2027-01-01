@@ -67,4 +67,12 @@ describe('rentDue', () => {
     expect(rentDue(game, 10, 7)).toBe(0)
     expect(rentDue(game, 4, 7)).toBe(0)
   })
+
+  it('collects 0 rent when noRentInJail=true and owner is in jail', () => {
+    const game = buildFixtureGame(seats, { ...settings, noRentInJail: true })
+    if (game.state.players[1]) game.state.players[1].inJail = true
+    expect(rentDue(game, 1, 7)).toBe(0)
+    if (game.state.players[1]) game.state.players[1].inJail = false
+    expect(rentDue(game, 1, 7)).toBe(30)
+  })
 })

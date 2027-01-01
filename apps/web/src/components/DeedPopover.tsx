@@ -67,7 +67,7 @@ export function DeedPopover({
       role="dialog"
       aria-modal="true"
       aria-labelledby="deed-dialog-title"
-      className="fixed inset-0 z-40 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-40 flex items-center justify-center scrim p-4"
     >
       <button
         type="button"
@@ -78,7 +78,7 @@ export function DeedPopover({
       <div className="pop-in paper-card relative z-10 flex w-full max-w-sm flex-col gap-3 rounded-2xl p-5">
         {deed.kind === 'property' && (
           <div
-            className="flex items-center justify-between rounded-xl border-2 border-ink px-3 py-2.5 text-white shadow-[0_3px_0_#1f2933]"
+            className="flex items-center justify-between rounded-xl border border-line px-3 py-2.5 text-white shadow-sm"
             style={{ backgroundColor: deed.groupColor }}
           >
             <div>
@@ -101,7 +101,7 @@ export function DeedPopover({
         {deed.kind !== 'property' && (
           <div className="flex items-center justify-between gap-2 border-b-2 border-line pb-2.5">
             <div className="flex items-center gap-2">
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border-2 border-ink bg-paper-warm text-ink">
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-paper-warm text-ink">
                 <UiIcon
                   name={
                     deed.kind === 'rail'
@@ -126,7 +126,7 @@ export function DeedPopover({
               </h3>
             </div>
             {'price' in deed && (
-              <span className="tnum rounded-lg border-2 border-ink bg-paper-warm px-2 py-0.5 text-xs font-extrabold text-ink">
+              <span className="tnum rounded-lg border border-line bg-paper-warm px-2 py-0.5 text-xs font-extrabold text-ink">
                 {formatMoney(deed.price, lang)}
               </span>
             )}
@@ -151,6 +151,25 @@ export function DeedPopover({
                 {t(lang, 'board.mortgaged')}
               </span>
             )}
+            {deed.rentBlockedByJail && (
+              <span className="rounded-full border border-oak-dark bg-gold-bright/50 px-2.5 py-1 text-xs font-bold text-ink">
+                {t(lang, 'deed.rentBlockedByJail')}
+              </span>
+            )}
+            {deed.allowBuyout && owner && deed.buyoutPrice !== null && (
+              <span className="tnum rounded-full border border-coral-dark/60 bg-coral/20 px-2.5 py-1 text-xs font-bold text-ink">
+                {t(lang, 'deed.buyoutPrice', { amount: formatMoney(deed.buyoutPrice, lang) })}
+              </span>
+            )}
+            {deed.allowBuyout &&
+              owner &&
+              deed.kind === 'property' &&
+              deed.houses >= 5 &&
+              !deed.mortgaged && (
+                <span className="rounded-full border border-felt/50 bg-grass px-2.5 py-1 text-xs font-bold text-felt">
+                  {t(lang, 'deed.buyoutProtectedHotel')}
+                </span>
+              )}
           </div>
         )}
 
@@ -209,14 +228,21 @@ export function DeedPopover({
               <div className="rounded-xl border border-line bg-paper-warm p-2">
                 <div className="text-ink-soft">{t(lang, 'deed.mortgage')}</div>
                 <div className="tnum mt-0.5 font-extrabold text-ink">
-                  {formatMoney(deed.mortgageValue, lang)}
+                  {deed.allowMortgage
+                    ? formatMoney(deed.mortgageValue, lang)
+                    : t(lang, 'deed.mortgageDisabled')}
                 </div>
               </div>
               <div className="rounded-xl border border-line bg-paper-warm p-2">
                 <div className="text-ink-soft">{t(lang, 'deed.unmortgage')}</div>
                 <div className="tnum mt-0.5 font-extrabold text-ink">
-                  {formatMoney(deed.unmortgageCost, lang)}
+                  {deed.allowMortgage ? formatMoney(deed.unmortgageCost, lang) : '—'}
                 </div>
+                {deed.allowMortgage && !deed.mortgageFee && (
+                  <div className="text-[10px] font-bold text-cash">
+                    {t(lang, 'deed.noMortgageFee')}
+                  </div>
+                )}
               </div>
             </div>
           </>
@@ -238,14 +264,21 @@ export function DeedPopover({
               <div className="rounded-xl border border-line bg-paper-warm p-2">
                 <div className="text-ink-soft">{t(lang, 'deed.mortgage')}</div>
                 <div className="tnum mt-0.5 font-extrabold text-ink">
-                  {formatMoney(deed.mortgageValue, lang)}
+                  {deed.allowMortgage
+                    ? formatMoney(deed.mortgageValue, lang)
+                    : t(lang, 'deed.mortgageDisabled')}
                 </div>
               </div>
               <div className="rounded-xl border border-line bg-paper-warm p-2">
                 <div className="text-ink-soft">{t(lang, 'deed.unmortgage')}</div>
                 <div className="tnum mt-0.5 font-extrabold text-ink">
-                  {formatMoney(deed.unmortgageCost, lang)}
+                  {deed.allowMortgage ? formatMoney(deed.unmortgageCost, lang) : '—'}
                 </div>
+                {deed.allowMortgage && !deed.mortgageFee && (
+                  <div className="text-[10px] font-bold text-cash">
+                    {t(lang, 'deed.noMortgageFee')}
+                  </div>
+                )}
               </div>
             </div>
           </>
@@ -255,12 +288,12 @@ export function DeedPopover({
           <>
             <div className="flex flex-col gap-1.5 rounded-xl border border-line bg-white/75 p-3 text-sm text-ink">
               <div
-                className={`rounded-lg px-2 py-1 ${deed.ownedInGroup === 1 && !deed.mortgaged ? 'bg-coral/25 font-bold' : ''}`}
+                className={`rounded-lg px-2 py-1 ${deed.ownedInGroup === 1 && !deed.mortgaged && !deed.rentBlockedByJail ? 'bg-coral/25 font-bold' : ''}`}
               >
                 {t(lang, 'deed.utilOne')}
               </div>
               <div
-                className={`rounded-lg px-2 py-1 ${deed.ownedInGroup >= 2 && !deed.mortgaged ? 'bg-coral/25 font-bold' : ''}`}
+                className={`rounded-lg px-2 py-1 ${deed.ownedInGroup >= 2 && !deed.mortgaged && !deed.rentBlockedByJail ? 'bg-coral/25 font-bold' : ''}`}
               >
                 {t(lang, 'deed.utilTwo')}
               </div>
@@ -269,14 +302,21 @@ export function DeedPopover({
               <div className="rounded-xl border border-line bg-paper-warm p-2">
                 <div className="text-ink-soft">{t(lang, 'deed.mortgage')}</div>
                 <div className="tnum mt-0.5 font-extrabold text-ink">
-                  {formatMoney(deed.mortgageValue, lang)}
+                  {deed.allowMortgage
+                    ? formatMoney(deed.mortgageValue, lang)
+                    : t(lang, 'deed.mortgageDisabled')}
                 </div>
               </div>
               <div className="rounded-xl border border-line bg-paper-warm p-2">
                 <div className="text-ink-soft">{t(lang, 'deed.unmortgage')}</div>
                 <div className="tnum mt-0.5 font-extrabold text-ink">
-                  {formatMoney(deed.unmortgageCost, lang)}
+                  {deed.allowMortgage ? formatMoney(deed.unmortgageCost, lang) : '—'}
                 </div>
+                {deed.allowMortgage && !deed.mortgageFee && (
+                  <div className="text-[10px] font-bold text-cash">
+                    {t(lang, 'deed.noMortgageFee')}
+                  </div>
+                )}
               </div>
             </div>
           </>
@@ -337,7 +377,7 @@ export function DeedPopover({
               const mortChk = checkTileAction(game, activePlayer, tileIndex, 'mortgage')
               const unmortChk = checkTileAction(game, activePlayer, tileIndex, 'unmortgage')
               return (
-                <div className="flex flex-col gap-1.5 rounded-xl border-2 border-line bg-white/80 p-2.5">
+                <div className="flex flex-col gap-1.5 rounded-xl border border-line bg-white/80 p-2.5">
                   <div className="text-[11px] font-bold text-ink-soft">
                     {t(lang, 'deed.quickActions')}
                   </div>
@@ -405,7 +445,13 @@ export function DeedPopover({
                 </div>
               )
             }
-            if (!isMine && canManage && owner.status === 'active' && onTradeTile) {
+            if (
+              !isMine &&
+              canManage &&
+              game.state.settings.allowTrading &&
+              owner.status === 'active' &&
+              onTradeTile
+            ) {
               return (
                 <button
                   type="button"

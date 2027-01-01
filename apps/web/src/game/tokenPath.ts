@@ -1,5 +1,7 @@
 export interface HopPathOptions {
   direct?: boolean
+  /** The move passed Start, so a short way back is really the long way round. */
+  forward?: boolean
 }
 
 /**
@@ -20,7 +22,7 @@ export function computeHopPath(
   if (options?.direct) return [to]
 
   const backSteps = (from - to + boardSize) % boardSize
-  if (backSteps > 0 && backSteps <= 3) {
+  if (!options?.forward && backSteps > 0 && backSteps <= 3) {
     const path: number[] = []
     for (let step = 1; step <= backSteps; step += 1) {
       path.push((from - step + boardSize) % boardSize)
