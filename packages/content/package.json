@@ -1,6 +1,6 @@
 {
   "name": "@antitrust/content",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "Game content: boards, card decks and default modes. Data only, no logic.",

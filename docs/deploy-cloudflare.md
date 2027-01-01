@@ -6,7 +6,7 @@ Antitrust ships as a **single-origin Cloudflare Worker** (`@antitrust/edge`):
 - **Custom domain**: Configured via `routes = [{ pattern = "antitrust.minhthuan.dev", custom_domain = true }]` in `apps/edge/wrangler.toml`.
 - **Static SPA assets** (`apps/web/dist`) are served from `[assets]` with `not_found_handling = "single-page-application"`.
 - **API & WebSocket signaling routes** (`/health`, `/turn`, `/rooms/*`) run the Worker first via `run_worker_first`.
-- **Room signaling** uses a SQLite-backed Durable Object (`RoomSignalingDO`) with WebSocket Hibernation. **No authoritative `GameState` lives on the server.**
+- **Room signaling** uses a SQLite-backed Durable Object (`RoomSignalingDO`) with WebSocket Hibernation. **No authoritative `GameState` lives on the server.** It stores only peer ids, their reconnect secrets, and kicks, and deletes them once a room has been empty for 24 hours.
 
 ## Local development
 
