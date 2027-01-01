@@ -93,25 +93,26 @@ function runSimulation(
 }
 
 describe('bot full-game simulations', () => {
-  it('completes 20 deterministic games with zero hangs, illegal moves, or cash drift', () => {
-    const configs: Array<{ diffs: BotDifficulty[]; auction: boolean }> = [
-      { diffs: ['easy', 'easy'], auction: true },
-      { diffs: ['normal', 'normal'], auction: true },
-      { diffs: ['hard', 'hard'], auction: true },
-      { diffs: ['easy', 'normal', 'hard'], auction: true },
-      { diffs: ['easy', 'normal', 'hard', 'hard'], auction: false },
-    ]
+  const configs: Array<{ diffs: BotDifficulty[]; auction: boolean }> = [
+    { diffs: ['easy', 'easy'], auction: true },
+    { diffs: ['normal', 'normal'], auction: true },
+    { diffs: ['hard', 'hard'], auction: true },
+    { diffs: ['easy', 'normal', 'hard'], auction: true },
+    { diffs: ['easy', 'normal', 'hard', 'hard'], auction: false },
+  ]
 
-    for (let i = 0; i < 20; i++) {
-      const cfg = configs[i % configs.length]
+  // One test per game, so the default timeout guards each game and not the sum of all 20.
+  it.each(Array.from({ length: 20 }, (_, i) => i + 1))(
+    'completes the deterministic game with seed %i with zero hangs, illegal moves, or cash drift',
+    (seed) => {
+      const cfg = configs[(seed - 1) % configs.length]
       if (!cfg) throw new Error('missing sim config')
-      const seed = i + 1
       const finalGame = runSimulation(seed, cfg.diffs, cfg.auction)
       expect(finalGame.state.seq).toBeGreaterThan(20)
       const cashSum = finalGame.state.players.reduce((sum, p) => sum + p.cash, 0)
       expect(cashSum + finalGame.state.pot + finalGame.state.bank).toBe(0)
-    }
-  })
+    },
+  )
 
   it('produces identical final state hashes when replaying the same seed', () => {
     const g1 = runSimulation(777, ['easy', 'normal', 'hard'], true, 300)
