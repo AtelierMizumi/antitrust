@@ -70,6 +70,16 @@ export function prepareClip(job: ClipJob): void {
   w.postMessage({ key, job, sampleRate: CLIP_RATE })
 }
 
+/** The rendered clip, or null while the worker is still on it. */
+export function getClip(job: ClipJob): AudioBuffer | null {
+  const key = jobKey(job)
+  if (!clips.has(key)) {
+    if (getWorker()) prepareClip(job)
+    else store(key, renderClip(job, CLIP_RATE))
+  }
+  return clips.get(key) ?? null
+}
+
 export function soundMode(): Mode {
   return room.mode
 }
@@ -143,13 +153,9 @@ export interface PlayOptions {
   /** -1 left .. 1 right. */
   pan?: number
   rate?: number
-  out?: AudioNode
 }
 
-export function playClip(
-  job: ClipJob,
-  { gain = 1, pan = 0, rate = 1, out }: PlayOptions = {},
-): void {
+export function playClip(job: ClipJob, { gain = 1, pan = 0, rate = 1 }: PlayOptions = {}): void {
   try {
     const b = getBus()
     if (!b) return
@@ -164,10 +170,7 @@ export function playClip(
       level.gain.value = gain
       const panner = b.ctx.createStereoPanner()
       panner.pan.value = Math.max(-1, Math.min(1, pan))
-      src
-        .connect(level)
-        .connect(panner)
-        .connect(out ?? b.dry)
+      src.connect(level).connect(panner).connect(b.dry)
       src.onended = () => panner.disconnect()
       src.start()
     }

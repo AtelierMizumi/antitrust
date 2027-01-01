@@ -503,98 +503,31 @@ export function renderStep(degree: number, mode: Mode, sr: number): Float32Array
   return s.finish(0.5)
 }
 
-export type AmbientVoice =
-  'bulbul' | 'cicada' | 'water' | 'tram' | 'spoon' | 'scooter' | 'string' | 'chime' | 'pigeon'
-
-/** Sparse background life. Each take differs, so a scene never loops audibly. */
-export function renderAmbient(
-  voice: AmbientVoice,
-  take: number,
-  mode: Mode,
-  sr: number,
-): Float32Array {
-  const pick = seeded(take * 131 + voice.length * 17)
-  const tape = (sec: number) => new Tape(sec, sr, take * 31 + 5)
-  const n = (d: number) => stepFrequency(d, mode)
-  switch (voice) {
-    case 'bulbul': {
-      const s = tape(1.3)
-      const notes = 3 + Math.floor(pick() * 3)
-      for (let i = 0; i < notes; i += 1)
-        s.bau(0.05 + i * (0.15 + pick() * 0.05), 2100 + pick() * 900, 0.5, 0.15, 4 - pick() * 8, 0)
-      return s.finish(0.12)
-    }
-    case 'cicada': {
-      const s = tape(4.5)
-      for (let i = 0; i < 140; i += 1) {
-        const u = i / 140
-        s.noise(u * 4.3, 0.026, Math.sin(Math.PI * u) ** 2, 4700, 4500, 9)
-      }
-      return s.finish(0.045)
-    }
-    case 'water': {
-      const s = tape(1.6)
-      for (let i = 0; i < 4; i += 1)
-        s.noise(
-          i * 0.28 + pick() * 0.1,
-          0.42,
-          0.5 + pick() * 0.4,
-          420 + pick() * 300,
-          850,
-          1.6,
-          true,
-        )
-      return s.finish(0.1)
-    }
-    case 'tram': {
-      const s = tape(1.8)
-      s.bell(0, 1046, 0.5)
-      s.bell(0.18, 1244, 0.45)
-      s.bell(0.62, 1046, 0.4)
-      return s.finish(0.035)
-    }
-    case 'spoon': {
-      const s = tape(1.3)
-      const hits = 4 + Math.floor(pick() * 4)
-      for (let i = 0; i < hits; i += 1)
-        s.coin(0.02 + i * 0.14, 0.3 + pick() * 0.3, 2100 + pick() * 500)
-      return s.finish(0.06)
-    }
-    case 'scooter': {
-      const s = tape(4)
-      for (let i = 0; i < 80; i += 1) {
-        const u = i / 80
-        s.noise(u * 3.9, 0.06, Math.sin(Math.PI * u) ** 3, 130 - u * 26, 100, 3)
-      }
-      return s.finish(0.06)
-    }
-    case 'string': {
-      const s = tape(4.2)
-      const phrase = [
-        [4, 5, 7],
-        [7, 5, 4, 2],
-        [2, 4, 2, 0],
-        [5, 7, 9, 7],
-      ][take % 4] as number[]
-      phrase.forEach((d, i) => {
-        s.bau(i * 0.72, n(d) / 2, 0.5, 1.7, pick() > 0.5 ? -2 : 2, 0.5)
-      })
-      return s.finish(0.075)
-    }
-    case 'chime': {
-      const s = tape(2)
-      for (let i = 0; i < 5; i += 1)
-        s.trung(pick() * 1.3, n(5 + Math.floor(pick() * 8)), 0.2 + pick() * 0.5)
-      return s.finish(0.07)
-    }
-    case 'pigeon': {
-      const s = tape(1.5)
-      s.bau(0, 330, 0.4, 0.3, -3, 0.9)
-      s.bau(0.3, 410, 0.6, 0.55, -4, 1.4)
-      s.bau(0.9, 340, 0.4, 0.4, 2, 0.9)
-      return s.finish(0.06)
-    }
+/**
+ * Soft pink noise that joins its own start, the raw material of every scene's wind. Long and
+ * even on purpose: with no moment louder than the rest, the ear has nothing to recognise.
+ */
+function renderAir(sr: number): Float32Array {
+  const rand = seeded(20270102)
+  const n = Math.floor(sr * 23)
+  const overlap = Math.floor(sr * 1.5)
+  const raw = new Float32Array(n + overlap)
+  let low = 0
+  let mid = 0
+  let high = 0
+  for (let i = 0; i < raw.length; i += 1) {
+    const white = rand() * 2 - 1
+    low = 0.99765 * low + white * 0.099046
+    mid = 0.963 * mid + white * 0.2965164
+    high = 0.57 * high + white * 1.0526913
+    raw[i] = (low + mid + high + white * 0.1848) * 0.12
   }
+  const out = raw.slice(0, n)
+  for (let i = 0; i < overlap; i += 1) {
+    const u = ((i / overlap) * Math.PI) / 2
+    out[i] = (raw[i] ?? 0) * Math.sin(u) + (raw[n + i] ?? 0) * Math.cos(u)
+  }
+  return out
 }
 
 /** Everything the synth can render, as plain data so a worker can do it off the main thread. */
@@ -602,7 +535,7 @@ export type ClipJob =
   | { kind: 'fx'; fx: SoundEffect; mode: Mode }
   | { kind: 'hit'; hit: Impact; take: number }
   | { kind: 'step'; degree: number; mode: Mode }
-  | { kind: 'amb'; voice: AmbientVoice; take: number; mode: Mode }
+  | { kind: 'air' }
 
 export function renderClip(job: ClipJob, sr: number): Float32Array {
   switch (job.kind) {
@@ -612,8 +545,8 @@ export function renderClip(job: ClipJob, sr: number): Float32Array {
       return renderImpact(job.hit, job.take, sr)
     case 'step':
       return renderStep(job.degree, job.mode, sr)
-    case 'amb':
-      return renderAmbient(job.voice, job.take, job.mode, sr)
+    case 'air':
+      return renderAir(sr)
   }
 }
 

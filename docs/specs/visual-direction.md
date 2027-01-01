@@ -55,7 +55,7 @@ All audio is synthesised in `apps/web/src/game/synth.ts` from modelled materials
 - **Ceremony is drum and chiêng**: match start, a completed street, a win, a bankruptcy.
 - **Everything physical is heard from its contact**: dice on lacquered wood by impact strength, pawns, houses, coins, rattan.
 - **Each scene has its own scale and echo**: park is Bắc, café is Nam, rooftop is Oán.
-- **Ambience is sparse**: single moments (bulbul, tram bell, spoon in a glass, bamboo chime) with silence between them.
+- **Ambience is only air**: wind, leaves and distant city whose strength, colour and position drift live. No crickets, birds, bells or other recognisable calls: they nag within minutes.
 - A new event needs its own entry in `SOUND_EFFECTS`; do not reuse a sound for a different meaning.
 
 ## Signature Effects
