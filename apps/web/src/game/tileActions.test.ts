@@ -86,4 +86,32 @@ describe('checkTileAction', () => {
     if (poor.state.players[0]) poor.state.players[0].cash = 0
     expect(checkTileAction(poor, 0, 27, 'build').reasonKey).toBe('manage.r_cantAfford')
   })
+
+  it('blocks mortgaging when allowMortgage is false and respects mortgageFee=false', () => {
+    const noMort = structuredClone(game)
+    noMort.state.settings.allowMortgage = false
+    noMort.state.tiles[26] = { owner: 0, mortgaged: false, houses: 0 }
+    expect(checkTileAction(noMort, 0, 26, 'mortgage')).toEqual({
+      ok: false,
+      reasonKey: 'manage.r_mortgageDisabled',
+    })
+
+    expect(unmortgageCost(101, false)).toBe(50)
+    expect(unmortgageCost(101, true)).toBe(56)
+  })
+
+  it('allows building without monopoly and scopes evenBuild/mortgage checks to owned tiles', () => {
+    const freeBuild = structuredClone(game)
+    freeBuild.state.settings.requireMonopolyToBuild = false
+    freeBuild.state.settings.evenBuild = true
+    // p3 owns only #31 in Thanh Xuan; #32 is unowned and #34 can be mortgaged by p1.
+    freeBuild.state.tiles[32] = { owner: 1, mortgaged: true, houses: 0 }
+    freeBuild.state.tiles[34] = { owner: 1, mortgaged: false, houses: 0 }
+    expect(checkTileAction(freeBuild, 3, 31, 'build')).toEqual({ ok: true, reasonKey: null })
+    // With 1 house on #31, p3 can still build a 2nd house because p3 owns no other tile in group.
+    freeBuild.state.tiles[31] = { owner: 3, mortgaged: false, houses: 1 }
+    expect(checkTileAction(freeBuild, 3, 31, 'build')).toEqual({ ok: true, reasonKey: null })
+    // p1 can still mortgage #34 because p1 owns no houses in that group.
+    expect(checkTileAction(freeBuild, 1, 34, 'mortgage')).toEqual({ ok: true, reasonKey: null })
+  })
 })

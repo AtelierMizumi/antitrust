@@ -60,6 +60,25 @@ describe('moveButtons', () => {
     expect(buttons[1]?.command).toBeNull()
   })
 
+  it('shows a Trade modal button during manage when at least 2 active players remain, and hides it otherwise', () => {
+    const game = buildFixtureGame(seats, classicMode.settings)
+    const manageGame = structuredClone(game)
+    manageGame.state.pending = [{ id: 10, kind: 'manage', player: 0 }]
+    const buttons = moveButtons(manageGame, [{ type: 'endTurn', player: 0 }], 0)
+    const tradeBtn = buttons.find((b) => b.labelKey === 'action.trade')
+    expect(tradeBtn).toMatchObject({
+      command: null,
+      modal: 'trade',
+      icon: 'trade',
+      disabled: false,
+    })
+
+    const rollGame = structuredClone(game)
+    rollGame.state.pending = [{ id: 11, kind: 'roll', player: 0 }]
+    const rollButtons = moveButtons(rollGame, [{ type: 'roll', player: 0 }], 0)
+    expect(rollButtons.some((b) => b.labelKey === 'action.trade')).toBe(false)
+  })
+
   it('maps jail options with affordability reasons', () => {
     const game = buildFixtureGame(seats, classicMode.settings)
     const jailed = structuredClone(game)
@@ -112,5 +131,61 @@ describe('moveButtons', () => {
       labelKey: 'action.payDebt',
     })
     expect(buttons[1]).toMatchObject({ variant: 'danger', labelKey: 'action.bankrupt' })
+  })
+
+  it('hides the trade button when allowTrading is false and respects maxJailTurns', () => {
+    const game = buildFixtureGame(seats, { ...classicMode.settings, allowTrading: false })
+    const manageGame = structuredClone(game)
+    manageGame.state.pending = [{ id: 10, kind: 'manage', player: 0 }]
+    const buttons = moveButtons(manageGame, [{ type: 'endTurn', player: 0 }], 0)
+    expect(buttons.some((b) => b.labelKey === 'action.trade')).toBe(false)
+
+    const customJail = buildFixtureGame(seats, { ...classicMode.settings, maxJailTurns: 1 })
+    if (customJail.state.players[0]) {
+      customJail.state.players[0].inJail = true
+      customJail.state.players[0].jailAttempts = 1
+    }
+    const jailButtons = moveButtons(customJail, [{ type: 'roll', player: 0 }], 0)
+    expect(jailButtons[0]).toMatchObject({ disabled: true, reasonKey: 'reason.jailRollsUsed' })
+  })
+
+  it('maps buyout and declineBuyout with affordability guard', () => {
+    const game = buildFixtureGame(seats, { ...classicMode.settings, allowBuyout: true })
+    const buyOutGame = structuredClone(game)
+    buyOutGame.state.pending = [
+      { id: 15, kind: 'buyout', player: 0, owner: 1, tile: 3, price: 240 },
+    ]
+    const okButtons = moveButtons(
+      buyOutGame,
+      [
+        { type: 'buyout', player: 0 },
+        { type: 'declineBuyout', player: 0 },
+      ],
+      0,
+    )
+    expect(okButtons[0]).toMatchObject({
+      labelKey: 'action.buyout',
+      params: { amount: 240 },
+      variant: 'primary',
+      icon: 'gavel',
+      disabled: false,
+    })
+    expect(okButtons[1]).toMatchObject({
+      labelKey: 'action.declineBuyout',
+      variant: 'neutral',
+      icon: 'arrow',
+      disabled: false,
+    })
+
+    if (buyOutGame.state.players[0]) buyOutGame.state.players[0].cash = 100
+    const poorButtons = moveButtons(
+      buyOutGame,
+      [
+        { type: 'buyout', player: 0 },
+        { type: 'declineBuyout', player: 0 },
+      ],
+      0,
+    )
+    expect(poorButtons[0]).toMatchObject({ disabled: true, reasonKey: 'reason.cantAfford' })
   })
 })

@@ -15,24 +15,39 @@ export interface TilePos {
   corner: boolean
 }
 
-export function tilePos(i: number): TilePos {
-  if (i < 0 || i > 39) throw new Error(`tile index out of range: ${i}`)
-  if (i <= 10) {
-    return { row: 11, col: 11 - i, side: 'bottom', corner: i === 0 || i === 10 }
+export function boardGridSize(tileCount = 40): number {
+  if (!Number.isInteger(tileCount) || tileCount < 8 || tileCount % 4 !== 0) {
+    throw new Error(`unsupported board tile count: ${tileCount}`)
   }
-  if (i <= 19) {
-    return { row: 11 - (i - 10), col: 1, side: 'left', corner: i === 10 }
+  return tileCount / 4 + 1
+}
+
+export function tilePos(i: number, tileCount = 40): TilePos {
+  const n = boardGridSize(tileCount)
+  const sideLen = n - 1
+  if (i < 0 || i >= tileCount) throw new Error(`tile index out of range: ${i}`)
+  if (i <= sideLen) {
+    return { row: n, col: n - i, side: 'bottom', corner: i === 0 || i === sideLen }
   }
-  if (i <= 30) {
-    return { row: 1, col: i - 20 + 1, side: 'top', corner: i === 20 || i === 30 }
+  if (i < sideLen * 2) {
+    return { row: n - (i - sideLen), col: 1, side: 'left', corner: false }
   }
-  return { row: i - 30 + 1, col: 11, side: 'right', corner: i === 30 }
+  if (i <= sideLen * 3) {
+    return {
+      row: 1,
+      col: i - sideLen * 2 + 1,
+      side: 'top',
+      corner: i === sideLen * 2 || i === sideLen * 3,
+    }
+  }
+  return { row: i - sideLen * 3 + 1, col: n, side: 'right', corner: false }
 }
 
 /** Center of a tile as percentages of the board square, for the token layer. */
-export function tileCenter(i: number): { x: number; y: number } {
-  const { row, col } = tilePos(i)
-  return { x: ((col - 0.5) / 11) * 100, y: ((row - 0.5) / 11) * 100 }
+export function tileCenter(i: number, tileCount = 40): { x: number; y: number } {
+  const n = boardGridSize(tileCount)
+  const { row, col } = tilePos(i, tileCount)
+  return { x: ((col - 0.5) / n) * 100, y: ((row - 0.5) / n) * 100 }
 }
 
 const CELL = 100 / 11
@@ -48,40 +63,78 @@ export function tokenOffset(k: number): { dx: number; dy: number } {
   return { dx: col * step, dy: row * step }
 }
 
-/** 30 distinguishable token colors on the dark background. */
+/** 30 distinguishable token colors that read crisply on cream paper tiles. */
 export const TOKEN_COLORS: readonly string[] = [
-  '#ef4444',
-  '#f59e0b',
-  '#facc15',
-  '#22c55e',
-  '#10b981',
-  '#06b6d4',
+  '#dc2626',
+  '#d97706',
+  '#ca8a04',
+  '#15803d',
+  '#0f766e',
+  '#0369a1',
+  '#2563eb',
+  '#4f46e5',
+  '#7e22ce',
+  '#be185d',
+  '#ea580c',
+  '#0d9488',
+  '#e11d48',
+  '#b45309',
+  '#65a30d',
+  '#16a34a',
+  '#059669',
+  '#0284c7',
   '#3b82f6',
   '#6366f1',
-  '#a855f7',
-  '#ec4899',
-  '#f97316',
-  '#14b8a6',
-  '#f87171',
-  '#fb923c',
-  '#fde047',
-  '#86efac',
-  '#34d399',
-  '#22d3ee',
-  '#60a5fa',
-  '#818cf8',
-  '#c084fc',
-  '#f472b6',
-  '#fb7185',
-  '#2dd4bf',
-  '#a3e635',
-  '#e879f9',
-  '#93c5fd',
-  '#fca5a5',
-  '#d3f36b',
-  '#f0abfc',
+  '#9333ea',
+  '#db2777',
+  '#c2410c',
+  '#0891b2',
+  '#4d7c0f',
+  '#a21caf',
+  '#1d4ed8',
+  '#9f1239',
+  '#166534',
+  '#86198f',
+]
+
+/** Mirrors the 30 token identifiers defined in @antitrust/engine. */
+export const TOKEN_NAMES: readonly string[] = [
+  'crown',
+  'anchor',
+  'rocket',
+  'shield',
+  'compass',
+  'lantern',
+  'bell',
+  'gem',
+  'key',
+  'leaf',
+  'wave',
+  'bolt',
+  'flame',
+  'star',
+  'moon',
+  'sun',
+  'hex',
+  'prism',
+  'pawn',
+  'rook',
+  'knight',
+  'bishop',
+  'dice',
+  'coin',
+  'wheel',
+  'tower',
+  'bridge',
+  'train',
+  'ship',
+  'wing',
 ]
 
 export function tokenColor(playerId: number): string {
-  return TOKEN_COLORS[playerId % TOKEN_COLORS.length] ?? '#94a3b8'
+  return TOKEN_COLORS[playerId % TOKEN_COLORS.length] ?? '#475569'
+}
+
+export function tokenName(playerId: number): string {
+  return TOKEN_NAMES[playerId % TOKEN_NAMES.length] ?? 'pawn'
 }

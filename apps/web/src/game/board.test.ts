@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { tileCenter, tilePos, tokenColor, tokenOffset } from './board'
+import { tileCenter, tilePos, tokenColor, tokenName, tokenOffset } from './board'
 
 describe('tilePos', () => {
   it('places the four corners at 0/10/20/30', () => {
@@ -27,6 +27,19 @@ describe('tilePos', () => {
     expect(() => tilePos(40)).toThrow()
     expect(() => tilePos(-1)).toThrow()
   })
+
+  it('generalizes to a 24-tile ring (7x7 perimeter)', () => {
+    expect(tilePos(0, 24)).toMatchObject({ row: 7, col: 7, side: 'bottom', corner: true })
+    expect(tilePos(6, 24)).toMatchObject({ row: 7, col: 1, side: 'bottom', corner: true })
+    expect(tilePos(12, 24)).toMatchObject({ row: 1, col: 1, side: 'top', corner: true })
+    expect(tilePos(18, 24)).toMatchObject({ row: 1, col: 7, side: 'top', corner: true })
+    const coords = new Set(
+      Array.from({ length: 24 }, (_, i) => `${tilePos(i, 24).row},${tilePos(i, 24).col}`),
+    )
+    expect(coords.size).toBe(24)
+    expect(tileCenter(0, 24)).toEqual({ x: (6.5 / 7) * 100, y: (6.5 / 7) * 100 })
+    expect(() => tilePos(24, 24)).toThrow()
+  })
 })
 
 describe('token geometry', () => {
@@ -47,5 +60,13 @@ describe('tokenColor', () => {
   it('assigns distinct colors by index and wraps for 30 players', () => {
     expect(tokenColor(0)).not.toBe(tokenColor(1))
     expect(tokenColor(30)).toBe(tokenColor(0))
+  })
+})
+
+describe('tokenName', () => {
+  it('matches engine token names and wraps for 30 players', () => {
+    expect(tokenName(0)).toBe('crown')
+    expect(tokenName(1)).toBe('anchor')
+    expect(tokenName(30)).toBe(tokenName(0))
   })
 })

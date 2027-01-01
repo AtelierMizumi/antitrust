@@ -21,6 +21,15 @@ export type PlayerIdSchema = z.infer<typeof PlayerIdSchema>
 /** Peer identifiers are client-generated and validated by the edge room. */
 export const PeerIdSchema = z.string().regex(/^[A-Za-z0-9_-]{4,64}$/)
 
+/**
+ * Proves ownership of a peer id to the edge room. Peer ids are public (they are in every roster);
+ * the secret goes client → edge only and must never be relayed or logged.
+ */
+export const PeerSecretSchema = z.string().regex(/^[A-Za-z0-9_-]{16,128}$/)
+
+export const TokenIdSchema = z.string().min(1).max(32)
+export const HexColorSchema = z.string().regex(/^#[0-9A-Fa-f]{6}$/)
+
 export const CreditorSchema = z.union([PlayerIdSchema, z.literal('bank')])
 
 /**
@@ -35,6 +44,8 @@ export const SeatSchema = z.object({
   isHost: z.boolean(),
   isBot: z.boolean(),
   playerId: PlayerIdSchema.nullable(),
+  token: TokenIdSchema.optional(),
+  color: HexColorSchema.optional(),
 })
 export type Seat = z.infer<typeof SeatSchema>
 
@@ -66,6 +77,12 @@ const TileStateSchema = z.looseObject({
   houses: z.number().int().min(0).max(5),
 })
 
+const TradeBundleSchema = z.object({
+  cash: z.number().int().nonnegative(),
+  tiles: z.array(z.number().int().nonnegative()),
+  jailCards: z.number().int().nonnegative(),
+})
+
 const PendingSchema = z.discriminatedUnion('kind', [
   z.object({ id: z.number().int(), kind: z.literal('roll'), player: PlayerIdSchema }),
   z.object({ id: z.number().int(), kind: z.literal('jail'), player: PlayerIdSchema }),
@@ -73,6 +90,14 @@ const PendingSchema = z.discriminatedUnion('kind', [
     id: z.number().int(),
     kind: z.literal('buy'),
     player: PlayerIdSchema,
+    tile: z.number().int().nonnegative(),
+    price: z.number().int(),
+  }),
+  z.object({
+    id: z.number().int(),
+    kind: z.literal('buyout'),
+    player: PlayerIdSchema,
+    owner: PlayerIdSchema,
     tile: z.number().int().nonnegative(),
     price: z.number().int(),
   }),
@@ -91,6 +116,16 @@ const PendingSchema = z.discriminatedUnion('kind', [
     player: PlayerIdSchema,
     creditor: CreditorSchema,
     amount: z.number().int(),
+    splitTo: z.array(PlayerIdSchema).optional(),
+  }),
+  z.object({
+    id: z.number().int(),
+    kind: z.literal('trade'),
+    player: PlayerIdSchema,
+    from: PlayerIdSchema,
+    to: PlayerIdSchema,
+    offer: TradeBundleSchema,
+    request: TradeBundleSchema,
   }),
 ])
 
@@ -104,6 +139,7 @@ const RawGameStateSchema = z.looseObject({
   players: z.array(PlayerStateSchema),
   tiles: z.array(TileStateSchema),
   turn: z.object({ player: PlayerIdSchema, index: z.number().int().nonnegative() }),
+  turnOrder: z.array(PlayerIdSchema).optional(),
   pending: z.array(PendingSchema),
   resume: z.object({ player: PlayerIdSchema, moveBy: z.number().int() }).nullable(),
   decks: z.object({ luck: z.array(z.number().int()), market: z.array(z.number().int()) }),
@@ -115,6 +151,7 @@ const RawGameStateSchema = z.looseObject({
   lastRoll: z
     .object({ player: PlayerIdSchema, dice: z.tuple([z.number().int(), z.number().int()]) })
     .nullable(),
+  turnTrades: z.number().int().nonnegative().optional(),
 }) satisfies z.ZodType<GameState>
 
 /** Loose validation keeps unknown keys at runtime while exposing the exact GameState type. */
@@ -125,6 +162,8 @@ export const CommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('roll'), player: PlayerIdSchema }),
   z.object({ type: z.literal('buy'), player: PlayerIdSchema }),
   z.object({ type: z.literal('decline'), player: PlayerIdSchema }),
+  z.object({ type: z.literal('buyout'), player: PlayerIdSchema }),
+  z.object({ type: z.literal('declineBuyout'), player: PlayerIdSchema }),
   z.object({ type: z.literal('bid'), player: PlayerIdSchema, amount: z.number().int() }),
   z.object({ type: z.literal('pass'), player: PlayerIdSchema }),
   z.object({ type: z.literal('payJailFine'), player: PlayerIdSchema }),
@@ -152,11 +191,41 @@ export const CommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('payDebt'), player: PlayerIdSchema }),
   z.object({ type: z.literal('bankrupt'), player: PlayerIdSchema }),
   z.object({ type: z.literal('endTurn'), player: PlayerIdSchema }),
+  z.object({
+    type: z.literal('proposeTrade'),
+    player: PlayerIdSchema,
+    to: PlayerIdSchema,
+    offer: TradeBundleSchema,
+    request: TradeBundleSchema,
+  }),
+  z.object({
+    type: z.literal('acceptTrade'),
+    player: PlayerIdSchema,
+    tradeId: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('rejectTrade'),
+    player: PlayerIdSchema,
+    tradeId: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('cancelTrade'),
+    player: PlayerIdSchema,
+    tradeId: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('counterTrade'),
+    player: PlayerIdSchema,
+    tradeId: z.number().int(),
+    offer: TradeBundleSchema,
+    request: TradeBundleSchema,
+  }),
 ]) satisfies z.ZodType<Command>
 
 const CashReasonSchema = z.enum([
   'salary',
   'buy',
+  'buyout',
   'auction',
   'rent',
   'tax',
@@ -168,6 +237,8 @@ const CashReasonSchema = z.enum([
   'build',
   'sell',
   'transfer',
+  'trade',
+  'bonus',
 ])
 
 export const GameEventSchema = z.discriminatedUnion('type', [
@@ -198,6 +269,13 @@ export const GameEventSchema = z.discriminatedUnion('type', [
     tile: z.number().int().nonnegative(),
     price: z.number().int(),
     via: z.enum(['buy', 'auction']),
+  }),
+  z.object({
+    type: z.literal('boughtOut'),
+    buyer: PlayerIdSchema,
+    seller: PlayerIdSchema,
+    tile: z.number().int().nonnegative(),
+    price: z.number().int(),
   }),
   z.object({
     type: z.literal('rentPaid'),
@@ -286,7 +364,44 @@ export const GameEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('gameEnded'),
     winner: PlayerIdSchema,
-    reason: z.literal('lastStanding'),
+    reason: z.enum(['lastStanding', 'turnLimit', 'bankruptcyLimit', 'monopolyWin']),
+  }),
+  z.object({
+    type: z.literal('tradeProposed'),
+    tradeId: z.number().int(),
+    from: PlayerIdSchema,
+    to: PlayerIdSchema,
+    offer: TradeBundleSchema,
+    request: TradeBundleSchema,
+  }),
+  z.object({
+    type: z.literal('tradeCountered'),
+    tradeId: z.number().int(),
+    previousTradeId: z.number().int(),
+    from: PlayerIdSchema,
+    to: PlayerIdSchema,
+    offer: TradeBundleSchema,
+    request: TradeBundleSchema,
+  }),
+  z.object({
+    type: z.literal('tradeAccepted'),
+    tradeId: z.number().int(),
+    from: PlayerIdSchema,
+    to: PlayerIdSchema,
+    offer: TradeBundleSchema,
+    request: TradeBundleSchema,
+  }),
+  z.object({
+    type: z.literal('tradeRejected'),
+    tradeId: z.number().int(),
+    from: PlayerIdSchema,
+    to: PlayerIdSchema,
+  }),
+  z.object({
+    type: z.literal('tradeCancelled'),
+    tradeId: z.number().int(),
+    from: PlayerIdSchema,
+    to: PlayerIdSchema,
   }),
 ]) satisfies z.ZodType<GameEvent>
 
@@ -342,13 +457,22 @@ export function iceCandidateSignal(
 
 const RoomCreateSchema = envelope(
   'room:create',
-  z.object({ name: z.string().min(1).max(80), peerId: PeerIdSchema }),
+  z.object({
+    name: z.string().min(1).max(80),
+    peerId: PeerIdSchema,
+    secret: PeerSecretSchema.optional(),
+  }),
 )
 const RoomJoinSchema = envelope(
   'room:join',
-  z.object({ name: z.string().min(1).max(80), peerId: PeerIdSchema }),
+  z.object({
+    name: z.string().min(1).max(80),
+    peerId: PeerIdSchema,
+    secret: PeerSecretSchema.optional(),
+  }),
 )
 const RoomLeaveSchema = envelope('room:leave', z.object({}))
+const RoomLobbySchema = envelope('room:lobby', z.object({}))
 const RoomKickSchema = envelope('room:kick', z.object({ peerId: PeerIdSchema }))
 const RoomJoinedSchema = envelope(
   'room:joined',
@@ -370,6 +494,103 @@ const SignalSchema = envelope(
 const ChatSchema = envelope(
   'chat',
   z.object({ from: z.string().nullable(), text: z.string().min(1).max(2000), ts: z.number() }),
+)
+
+export const ReactionKindSchema = z.enum([
+  'ouch',
+  'celebrate',
+  'jail',
+  'free',
+  'bankrupt',
+  'jackpot',
+  'crown',
+  'wave',
+  'gg',
+])
+export type NetReactionKind = z.infer<typeof ReactionKindSchema>
+
+export const LobbyEmoteKindSchema = z.enum(['cheers', 'poke', 'wave', 'applause'])
+export type LobbyEmoteKind = z.infer<typeof LobbyEmoteKindSchema>
+
+export const DieValueSchema = z.number().int().min(1).max(6)
+
+export const WarmupScoreSchema = z.object({
+  actorKey: z.string().min(1).max(80),
+  name: z.string().min(1).max(80),
+  bestTotal: z.number().int().min(2).max(12),
+  lastDice: z.tuple([DieValueSchema, DieValueSchema]),
+  rolls: z.number().int().min(1),
+  doublesCount: z.number().int().min(0),
+  streak: z.number().int().min(0),
+})
+export type WarmupScore = z.infer<typeof WarmupScoreSchema>
+
+export const LobbyActivityPayloadSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('ready'),
+    fromPeerId: PeerIdSchema.nullable(),
+    fromName: z.string().min(1).max(80),
+    ready: z.boolean(),
+    ts: z.number(),
+  }),
+  z.object({
+    kind: z.literal('interact'),
+    fromPeerId: PeerIdSchema.nullable(),
+    fromName: z.string().min(1).max(80),
+    targetKey: z.string().min(1).max(80),
+    targetName: z.string().min(1).max(80),
+    emote: LobbyEmoteKindSchema,
+    ts: z.number(),
+  }),
+  z.object({
+    kind: z.literal('diceRoll'),
+    fromPeerId: PeerIdSchema.nullable(),
+    fromName: z.string().min(1).max(80),
+    dice: z.tuple([DieValueSchema, DieValueSchema]),
+    ts: z.number(),
+  }),
+  z.object({
+    kind: z.literal('sync'),
+    readyPeers: z.array(PeerIdSchema),
+    diceScores: z.array(WarmupScoreSchema),
+    modeId: z.string().min(1).max(64).optional(),
+    boardId: z.string().min(1).max(64).optional(),
+    settings: SettingsSchema.optional(),
+    ts: z.number(),
+  }),
+  z.object({
+    kind: z.literal('rules'),
+    modeId: z.string().min(1).max(64),
+    boardId: z.string().min(1).max(64).optional(),
+    settings: SettingsSchema,
+    ts: z.number(),
+  }),
+  z.object({
+    kind: z.literal('rematchVote'),
+    fromPeerId: PeerIdSchema.nullable(),
+    fromName: z.string().min(1).max(80),
+    ts: z.number(),
+  }),
+  z.object({
+    kind: z.literal('customize'),
+    fromPeerId: PeerIdSchema.nullable(),
+    token: TokenIdSchema,
+    color: HexColorSchema,
+    ts: z.number(),
+  }),
+])
+export type LobbyActivityPayload = z.infer<typeof LobbyActivityPayloadSchema>
+
+const LobbyActivitySchema = envelope('lobby:activity', LobbyActivityPayloadSchema)
+
+const ReactionSchema = envelope(
+  'reaction',
+  z.object({
+    from: z.string().nullable(),
+    playerId: PlayerIdSchema.nullable(),
+    kind: ReactionKindSchema,
+    ts: z.number(),
+  }),
 )
 
 /** Host → peer: full replica seed. */
@@ -436,17 +657,20 @@ export const MessageSchema = z.discriminatedUnion('type', [
   RoomCreateSchema,
   RoomJoinSchema,
   RoomLeaveSchema,
+  RoomLobbySchema,
   RoomKickSchema,
   RoomJoinedSchema,
   RosterSchema,
   SignalSchema,
   ChatSchema,
+  ReactionSchema,
   SnapshotSchema,
   CommandMsgSchema,
   CommandAcceptedSchema,
   HashCheckSchema,
   HashReportSchema,
   HostMigrationSchema,
+  LobbyActivitySchema,
   PingSchema,
   PongSchema,
   ErrorSchema,
@@ -460,6 +684,7 @@ export type RoomJoinedPayload = z.infer<typeof RoomJoinedSchema>['payload']
 export type RosterPayload = z.infer<typeof RosterSchema>['payload']
 export type SignalPayload = z.infer<typeof SignalSchema>['payload']
 export type ChatPayload = z.infer<typeof ChatSchema>['payload']
+export type ReactionPayload = z.infer<typeof ReactionSchema>['payload']
 export type SnapshotPayload = z.infer<typeof SnapshotSchema>['payload']
 export type CommandMessagePayload = z.infer<typeof CommandMsgSchema>['payload']
 export type CommandAcceptedPayload = z.infer<typeof CommandAcceptedSchema>['payload']

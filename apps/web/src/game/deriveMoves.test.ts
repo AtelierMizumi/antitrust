@@ -56,6 +56,13 @@ describe('deriveMoves', () => {
     const manage = structuredClone(game)
     manage.state.pending = [{ id: 1, kind: 'manage', player: 0 }]
     expect(deriveMoves(manage, 0)).toEqual([{ type: 'endTurn', player: 0 }])
+
+    const buyout = structuredClone(game)
+    buyout.state.pending = [{ id: 2, kind: 'buyout', player: 0, owner: 1, tile: 3, price: 120 }]
+    expect(deriveMoves(buyout, 0)).toEqual([
+      { type: 'buyout', player: 0 },
+      { type: 'declineBuyout', player: 0 },
+    ])
   })
 })
 

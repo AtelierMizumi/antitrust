@@ -1,61 +1,227 @@
 @import "tailwindcss";
 
-/* Design tokens: "felt green + gold on dark" gaming/strategy palette. */
+/* Design tokens: enamel street sign and lacquer tray. See docs/specs/visual-direction.md. */
 @theme {
-  --color-ink: #0f172a;
-  --color-ink-deep: #0a0f1e;
-  --color-surface: #192134;
-  --color-raised: #1f2a41;
-  --color-line: #2a3550;
-  --color-felt: #15803d;
-  --color-felt-bright: #22a452;
-  --color-gold: #d97706;
-  --color-gold-bright: #f59e0b;
-  --color-cash: #4ade80;
-  --color-debt: #f87171;
-  --color-muted: #94a3b8;
-  --font-sans: "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-grass: #dfe9f8;
+  --color-grass-deep: #b9cfee;
+  --color-paper: #f7f8f4;
+  --color-paper-warm: #e9edf1;
+  --color-oak: #9e1f1a;
+  --color-oak-dark: #6f1411;
+  --color-oak-light: #c9443c;
+  --color-felt: #123c8c;
+  --color-felt-deep: #0b2860;
+  --color-felt-bright: #2a5fc0;
+  --color-coral: #d7261e;
+  --color-coral-dark: #a31510;
+  --color-ink: #0e1b33;
+  --color-ink-soft: #465573;
+  --color-cash: #12693f;
+  --color-cash-light: #7cf0a4;
+  --color-debt: #b81d16;
+  --color-debt-dark: #861310;
+  --color-gold: #7a4b00;
+  --color-gold-bright: #ffc21a;
+  --color-line: #cdd6e2;
+  --font-display: "Archivo Variable", "Archivo", system-ui, sans-serif;
+  --font-sans: "Archivo Variable", "Archivo", system-ui, sans-serif;
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @layer base {
   html,
   body,
   #root {
-    height: 100%;
+    min-height: 100%;
   }
 
   body {
-    @apply bg-ink font-sans text-slate-100 antialiased;
+    @apply bg-grass font-sans text-ink antialiased;
   }
 
-  /* Money always uses tabular figures so balances do not jitter. */
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 3px solid #2a5fc0;
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: #ffc21a;
+    color: #0e1b33;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #9fb4d4 transparent;
+  }
+
+  /* Money and counts always use tabular figures so balances do not jitter. */
   .tnum {
     font-variant-numeric: tabular-nums;
   }
+
+  .font-display {
+    font-family: var(--font-display);
+  }
 }
 
-/* --- Motion: CSS only, no animation library. --- */
+/* --- Controls --- */
 
-/* Dice tumble when a roll lands. */
+.btn-tactile {
+  font-family: var(--font-display);
+  font-weight: 750;
+  border: 1px solid transparent;
+  border-radius: 0.6rem;
+  transition:
+    transform 140ms var(--ease-out-quint),
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+  user-select: none;
+  cursor: pointer;
+}
+.btn-tactile:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.btn-tactile:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.btn-tactile-primary {
+  background-color: #d7261e;
+  color: #ffffff;
+  box-shadow: 0 6px 16px -6px rgb(163 21 16 / 0.7);
+}
+.btn-tactile-primary:hover:not(:disabled) {
+  background-color: #c01f18;
+}
+.btn-tactile-felt {
+  background-color: #123c8c;
+  color: #ffffff;
+}
+.btn-tactile-felt:hover:not(:disabled) {
+  background-color: #0f3277;
+}
+.btn-tactile-neutral {
+  background-color: #ffffff;
+  border-color: #cdd6e2;
+  color: #0e1b33;
+}
+.btn-tactile-neutral:hover:not(:disabled) {
+  background-color: #e9eff8;
+  border-color: #9fb4d4;
+}
+.btn-tactile-danger {
+  background-color: #ffffff;
+  border-color: #b81d16;
+  color: #b81d16;
+}
+.btn-tactile-danger:hover:not(:disabled) {
+  background-color: #fbe9e7;
+}
+
+.choice {
+  border: 1px solid #cdd6e2;
+  border-radius: 0.6rem;
+  background: #ffffff;
+  color: #0e1b33;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease,
+    transform 140ms var(--ease-out-quint);
+}
+.choice:hover {
+  background: #e9eff8;
+}
+.choice:active {
+  transform: scale(0.97);
+}
+.choice-on,
+.choice-on:hover {
+  background: #123c8c;
+  border-color: #123c8c;
+  color: #ffffff;
+}
+
+/* --- Tabletop surfaces --- */
+
+.oak-frame {
+  background-color: #9e1f1a;
+  box-shadow: 0 20px 44px -12px rgb(9 18 38 / 0.5);
+}
+
+.felt-mat {
+  background-color: #123c8c;
+}
+
+.paper-card {
+  background-color: #f7f8f4;
+  box-shadow: 0 14px 34px -12px rgb(9 18 38 / 0.45);
+}
+
+.paper-tile {
+  background-color: #f7f8f4;
+  border: 1px solid rgb(14 27 51 / 0.28);
+  transition:
+    transform 110ms ease,
+    box-shadow 110ms ease,
+    border-color 110ms ease;
+}
+
+.paper-tile:hover {
+  z-index: 5;
+  border-color: #0e1b33;
+  box-shadow: 0 3px 10px rgb(14 27 51 / 0.22);
+}
+
+.mortgaged-overlay {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 6px,
+    rgb(194 47 47 / 0.22) 6px 9px
+  );
+}
+
+/* --- Motion & living environment loops --- */
+
 @keyframes dice-roll {
   0% {
-    transform: rotate(0deg) scale(1);
+    transform: translateY(0) rotate(0deg) scale(1);
   }
-  40% {
-    transform: rotate(160deg) scale(1.12);
+  30% {
+    transform: translateY(-10px) rotate(130deg) scale(1.12);
   }
-  70% {
-    transform: rotate(300deg) scale(0.96);
+  65% {
+    transform: translateY(2px) rotate(280deg) scale(0.95);
+  }
+  85% {
+    transform: translateY(-3px) rotate(345deg) scale(1.03);
   }
   100% {
-    transform: rotate(360deg) scale(1);
+    transform: translateY(0) rotate(360deg) scale(1);
   }
 }
 .dice-rolling {
-  animation: dice-roll 0.55s cubic-bezier(0.3, 0.6, 0.3, 1) both;
+  animation: dice-roll 0.52s cubic-bezier(0.3, 0.7, 0.3, 1) both;
 }
 
-/* Modal spring: overshoot easing, no JS. */
+@keyframes token-hop {
+  0% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+  45% {
+    transform: translate(-50%, calc(-50% - 10px)) scale(1.18);
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+.token-hopping {
+  animation: token-hop 0.14s cubic-bezier(0.28, 0.84, 0.42, 1) both;
+}
+
 @keyframes pop-in {
   0% {
     opacity: 0;
@@ -66,28 +232,53 @@
     transform: scale(1.02) translateY(0);
   }
   100% {
+    opacity: 1;
     transform: scale(1);
   }
 }
 .pop-in {
-  animation: pop-in 0.28s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation: pop-in 0.26s cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
 
-@keyframes fade-up {
+@keyframes banner-in {
   0% {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(6px) scale(0.97);
   }
   100% {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
   }
 }
-.fade-up {
-  animation: fade-up 0.22s ease-out both;
+.banner-in {
+  animation: banner-in 0.24s cubic-bezier(0.34, 1.4, 0.64, 1) both;
 }
 
-/* Card flip reveal for drawn event cards. */
+@keyframes reaction-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.65);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.06);
+  }
+  30% {
+    transform: translateY(-2px) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translateY(-10px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.92);
+  }
+}
+.reaction-pop {
+  animation: reaction-pop 2.4s ease-out both;
+}
+
 @keyframes card-flip {
   0% {
     transform: rotateY(90deg) scale(0.9);
@@ -103,25 +294,459 @@
   transform-origin: center;
 }
 
-/* Soft pulse on the seat whose turn it is. */
 @keyframes turn-pulse {
   0%,
   100% {
-    box-shadow: 0 0 0 1px rgb(245 158 11 / 0.7);
+    box-shadow:
+      0 3px 0 #a31510,
+      0 0 0 2px rgb(215 38 30 / 0.55);
   }
   50% {
-    box-shadow: 0 0 0 3px rgb(245 158 11 / 0.25);
+    box-shadow:
+      0 3px 0 #a31510,
+      0 0 0 5px rgb(215 38 30 / 0.25);
   }
 }
 .turn-pulse {
-  animation: turn-pulse 1.6s ease-in-out infinite;
+  animation: turn-pulse 1.8s ease-in-out infinite;
 }
 
-/* Mortgage overlay stripes on board tiles. */
-.mortgaged-overlay {
-  background-image: repeating-linear-gradient(
-    -45deg,
-    transparent 0 6px,
-    rgb(248 113 113 / 0.22) 6px 9px
+@keyframes canopy-sway {
+  0%,
+  100% {
+    transform: rotate(-1.6deg) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: rotate(1.6deg) translate3d(4px, 2px, 0);
+  }
+}
+.canopy-sway {
+  animation: canopy-sway 9s ease-in-out infinite;
+  transform-origin: top left;
+}
+.canopy-sway-alt {
+  animation: canopy-sway 12s ease-in-out infinite reverse;
+  transform-origin: bottom right;
+}
+
+@keyframes leaf-shadow-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(18px, -10px, 0) scale(1.04);
+  }
+}
+.leaf-shadow-drift {
+  animation: leaf-shadow-drift 14s ease-in-out infinite;
+}
+
+@keyframes lake-ripple {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.05);
+    opacity: 0.2;
+  }
+  100% {
+    transform: scale(0.92);
+    opacity: 0.45;
+  }
+}
+.lake-ripple {
+  animation: lake-ripple 7s ease-in-out infinite;
+  transform-origin: center;
+}
+.lake-ripple-delay {
+  animation: lake-ripple 9s ease-in-out 2.5s infinite;
+  transform-origin: center;
+}
+
+@keyframes lantern-sway {
+  0%,
+  100% {
+    transform: rotate(-1.5deg);
+  }
+  50% {
+    transform: rotate(1.5deg);
+  }
+}
+.lantern-sway {
+  animation: lantern-sway 5.8s ease-in-out infinite;
+  transform-origin: top center;
+}
+.lantern-sway-alt {
+  animation: lantern-sway 6.8s ease-in-out infinite reverse;
+  transform-origin: top center;
+}
+
+@keyframes steam-rise {
+  0% {
+    transform: translateY(4px) scaleX(1);
+    opacity: 0.16;
+  }
+  50% {
+    transform: translateY(-6px) scaleX(1.08);
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateY(-16px) scaleX(0.95);
+    opacity: 0.08;
+  }
+}
+.steam-rise {
+  animation: steam-rise 4.4s ease-in-out infinite;
+}
+.steam-rise-delay {
+  animation: steam-rise 5.2s ease-in-out 1.6s infinite;
+}
+
+@keyframes bulb-twinkle {
+  0%,
+  100% {
+    opacity: 0.84;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.bulb-twinkle {
+  animation: bulb-twinkle 3.2s ease-in-out infinite;
+}
+.bulb-twinkle-delay {
+  animation: bulb-twinkle 4.1s ease-in-out 1.2s infinite;
+}
+
+@keyframes cloud-drift {
+  0%,
+  100% {
+    transform: translate3d(-12px, 0, 0);
+  }
+  50% {
+    transform: translate3d(18px, -2px, 0);
+  }
+}
+.cloud-drift {
+  animation: cloud-drift 18s ease-in-out infinite;
+}
+
+@keyframes cash-float {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.85);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.06);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(-18px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-28px) scale(0.95);
+  }
+}
+.cash-float {
+  animation: cash-float 1.75s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes seat-nudge {
+  0%,
+  100% {
+    transform: translateX(0) rotate(0deg);
+  }
+  20% {
+    transform: translateX(-4px) rotate(-0.8deg);
+  }
+  45% {
+    transform: translateX(4px) rotate(0.8deg);
+  }
+  70% {
+    transform: translateX(-2px) rotate(-0.4deg);
+  }
+}
+.seat-nudge {
+  animation: seat-nudge 0.36s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+/* Environment overrides for the 2D fallback tabletop */
+[data-env="cafe-evening"] .oak-frame {
+  background-color: #6a4228;
+  background-image:
+    repeating-linear-gradient(
+      92deg,
+      rgb(255 214 161 / 0.07) 0px,
+      rgb(255 214 161 / 0.07) 2px,
+      transparent 2px,
+      transparent 11px
+    ),
+    linear-gradient(145deg, #7d5133 0%, #6a4228 48%, #4d2f1b 100%);
+  box-shadow:
+    inset 0 2px 0 rgb(255 224 185 / 0.25),
+    inset 0 -3px 6px rgb(20 10 5 / 0.48),
+    0 9px 0 #3c2214,
+    0 20px 44px rgb(10 5 2 / 0.42);
+}
+
+[data-env="cafe-evening"] .felt-mat {
+  background-color: #243b32;
+  background-image: radial-gradient(
+    circle at 42% 32%,
+    rgb(54 82 70 / 0.72) 0%,
+    rgb(36 59 50 / 0.96) 55%,
+    #172822 100%
   );
+}
+
+[data-env="rooftop-sunset"] .oak-frame {
+  background-color: #a96c4a;
+  background-image:
+    repeating-linear-gradient(
+      92deg,
+      rgb(255 220 185 / 0.09) 0px,
+      rgb(255 220 185 / 0.09) 2px,
+      transparent 2px,
+      transparent 11px
+    ),
+    linear-gradient(145deg, #bf7e58 0%, #a96c4a 48%, #855033 100%);
+  box-shadow:
+    inset 0 2px 0 rgb(255 232 204 / 0.38),
+    inset 0 -3px 6px rgb(48 22 14 / 0.36),
+    0 9px 0 #6d3e25,
+    0 20px 44px rgb(24 12 28 / 0.36);
+}
+
+[data-env="rooftop-sunset"] .felt-mat {
+  background-color: #263c47;
+  background-image: radial-gradient(
+    circle at 42% 32%,
+    rgb(54 83 99 / 0.75) 0%,
+    rgb(38 60 71 / 0.96) 55%,
+    #192933 100%
+  );
+}
+
+.scrim {
+  background: rgb(9 18 38 / 0.42);
+  animation: scrim-in 260ms ease-out both;
+}
+@keyframes scrim-in {
+  from {
+    background: rgb(9 18 38 / 0);
+  }
+}
+
+/* The card travels from its own deck on the table to the player's hand. */
+.card-deal {
+  --deal-x: -24vw;
+  --deal-turn: -160deg;
+  animation: card-deal 720ms var(--ease-out-quint) both;
+}
+.card-deal[data-deck="market"] {
+  --deal-x: 24vw;
+  --deal-turn: 160deg;
+}
+@keyframes card-deal {
+  0% {
+    transform: perspective(1100px) translate(var(--deal-x), 6vh) rotateX(52deg)
+      rotateZ(var(--deal-turn)) scale(0.3);
+  }
+}
+
+select {
+  line-height: 1.45;
+}
+
+/* --- Lobby to match hand-over --- */
+
+.lobby-dock {
+  position: fixed;
+  z-index: 20;
+  inset: auto 0 0 0;
+  height: 58dvh;
+  display: flex;
+  flex-direction: column;
+  animation: dock-in 620ms var(--ease-out-quint) both;
+}
+.lobby-dock > .lobby-panel {
+  flex: 1;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+@keyframes dock-in {
+  from {
+    transform: translateY(102%);
+  }
+}
+.lobby-dock[data-leaving="true"] {
+  animation: dock-out 420ms cubic-bezier(0.6, 0, 0.9, 0.4) both;
+  pointer-events: none;
+}
+@keyframes dock-out {
+  to {
+    transform: translateY(104%);
+  }
+}
+@media (min-width: 1024px) {
+  .lobby-dock {
+    inset: 4.5rem auto 0.75rem 0.75rem;
+    width: 29rem;
+    height: auto;
+    animation-name: dock-in-side;
+  }
+  .lobby-dock > .lobby-panel {
+    border-radius: 1rem;
+  }
+  .lobby-dock[data-leaving="true"] {
+    animation-name: dock-out-side;
+  }
+}
+@keyframes dock-in-side {
+  from {
+    transform: translateX(-106%);
+  }
+}
+@keyframes dock-out-side {
+  to {
+    transform: translateX(-108%);
+  }
+}
+
+@keyframes hud-left {
+  from {
+    transform: translateX(-120%);
+  }
+}
+@keyframes hud-right {
+  from {
+    transform: translateX(120%);
+  }
+}
+@keyframes hud-up {
+  from {
+    transform: translateY(160%);
+  }
+}
+@keyframes hud-down {
+  from {
+    transform: translateY(-260%);
+  }
+}
+.hud-left {
+  animation: hud-left 620ms 780ms var(--ease-out-quint) both;
+}
+.hud-right {
+  animation: hud-right 620ms 860ms var(--ease-out-quint) both;
+}
+.hud-up {
+  animation: hud-up 620ms 1000ms var(--ease-out-quint) both;
+}
+.hud-down {
+  animation: hud-down 620ms 780ms var(--ease-out-quint) both;
+}
+
+.table-fade {
+  animation: table-fade 700ms ease-out both;
+}
+@keyframes table-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* A street sign swings in to announce whose turn it is. */
+.turn-sign {
+  transform-origin: 50% -40px;
+  animation: turn-sign 1350ms both;
+}
+@keyframes turn-sign {
+  0% {
+    transform: translateY(-46vh) rotate(-7deg);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  34% {
+    transform: translateY(0) rotate(3deg);
+    animation-timing-function: ease-in-out;
+  }
+  48% {
+    transform: translateY(0) rotate(-1.4deg);
+    animation-timing-function: ease-in-out;
+  }
+  60%,
+  74% {
+    transform: translateY(0) rotate(0);
+    animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.4);
+  }
+  100% {
+    transform: translateY(-46vh) rotate(2deg);
+  }
+}
+
+.landing-deed {
+  animation: landing-deed 480ms var(--ease-out-quint) both;
+}
+@keyframes landing-deed {
+  from {
+    opacity: 0;
+    transform: translateY(26px) rotateX(-38deg);
+  }
+}
+
+@keyframes turn-sign-still {
+  0%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lobby-dock,
+  .lobby-dock[data-leaving="true"],
+  .hud-left,
+  .hud-right,
+  .hud-up,
+  .hud-down,
+  .table-fade,
+  .scrim,
+  .card-deal,
+  .landing-deed {
+    animation: none;
+  }
+
+  .turn-sign {
+    animation: turn-sign-still 1200ms both;
+  }
+
+  .canopy-sway,
+  .canopy-sway-alt,
+  .leaf-shadow-drift,
+  .lake-ripple,
+  .lake-ripple-delay,
+  .lantern-sway,
+  .lantern-sway-alt,
+  .steam-rise,
+  .steam-rise-delay,
+  .bulb-twinkle,
+  .bulb-twinkle-delay,
+  .cloud-drift,
+  .turn-pulse {
+    animation: none;
+  }
+
+  .dice-rolling,
+  .token-hopping,
+  .pop-in,
+  .banner-in,
+  .reaction-pop,
+  .cash-float,
+  .seat-nudge,
+  .card-flip {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+  }
 }

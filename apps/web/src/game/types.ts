@@ -1,3 +1,4 @@
+import type { BotDifficulty } from '@antitrust/bots'
 import type { PlayerId } from '@antitrust/engine'
 import type { Lang } from '../i18n'
 
@@ -9,15 +10,11 @@ export interface Seat {
   kind: 'human' | 'bot'
   name: string
   difficulty: BotDifficulty
+  token?: string
+  color?: string
 }
 
-/**
- * Mirrors the frozen @antitrust/bots contract (`BotDifficulty`). The bots
- * package does not export it yet, so the UI defines its own compatible copy.
- */
-export type BotDifficulty = 'easy' | 'normal' | 'hard'
-
-export type { Lang }
+export type { BotDifficulty, Lang }
 
 /** First seat controlled by the local human; spectating is not supported in v0. */
 export function firstHumanSeat(seats: readonly Seat[]): PlayerId | null {

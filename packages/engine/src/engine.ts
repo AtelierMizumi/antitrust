@@ -18,6 +18,7 @@ import type {
   PlayerState,
   TileIndex,
   TileState,
+  TradeBundle,
 } from './types'
 
 export interface Game {
@@ -113,8 +114,8 @@ function isBuyable(tile: Tile): tile is Extract<Tile, { kind: 'property' | 'rail
   return tile.kind === 'property' || tile.kind === 'rail' || tile.kind === 'utility'
 }
 
-function unmortgageCost(price: number): number {
-  return Math.ceil((price * 11) / 20)
+function unmortgageCost(price: number, mortgageFee = true): number {
+  return mortgageFee ? Math.ceil((price * 11) / 20) : Math.floor(price / 2)
 }
 
 function houseRefund(houseCost: number): number {
@@ -123,6 +124,17 @@ function houseRefund(houseCost: number): number {
 
 function mortgageValue(price: number): number {
   return Math.floor(price / 2)
+}
+
+function buyoutPrice(board: Board, state: GameState, tileIndex: TileIndex): number | null {
+  const tile = board.tiles[tileIndex]
+  const st = state.tiles[tileIndex]
+  if (!tile || !st || !isBuyable(tile) || st.owner === null || st.mortgaged) return null
+  if (tile.kind === 'property') {
+    if (st.houses >= 5) return null
+    return 2 * (tile.price + st.houses * tile.houseCost)
+  }
+  return 2 * tile.price
 }
 
 function findJailTile(board: Board): TileIndex {
@@ -151,12 +163,40 @@ function countOwnedInGroup(board: Board, state: GameState, owner: PlayerId, grou
   return n
 }
 
-function groupHasMortgage(board: Board, state: GameState, group: string): boolean {
-  return groupTiles(board, group).some((i) => state.tiles[i]?.mortgaged)
+function ownedGroupTiles(
+  board: Board,
+  state: GameState,
+  player: PlayerId,
+  group: string,
+): TileIndex[] {
+  return groupTiles(board, group).filter((i) => state.tiles[i]?.owner === player)
 }
 
-function housesInGroup(board: Board, state: GameState, group: string): number[] {
-  return groupTiles(board, group).map((i) => state.tiles[i]?.houses ?? 0)
+function ownedGroupHasMortgage(
+  board: Board,
+  state: GameState,
+  player: PlayerId,
+  group: string,
+): boolean {
+  return ownedGroupTiles(board, state, player, group).some((i) => state.tiles[i]?.mortgaged)
+}
+
+function ownedHousesInGroup(
+  board: Board,
+  state: GameState,
+  player: PlayerId,
+  group: string,
+): number[] {
+  return ownedGroupTiles(board, state, player, group).map((i) => state.tiles[i]?.houses ?? 0)
+}
+
+function countCompletedMonopolies(board: Board, state: GameState, player: PlayerId): number {
+  let count = 0
+  for (const [group, meta] of Object.entries(board.groups)) {
+    if (meta.type !== 'property') continue
+    if (ownsWholeGroup(board, state, player, group)) count += 1
+  }
+  return count
 }
 
 function activePlayers(state: GameState): PlayerState[] {
@@ -204,12 +244,15 @@ function canBuild(board: Board, state: GameState, player: PlayerId, tileIndex: T
   if (!tile || !st || !p || p.status !== 'active') return false
   if (tile.kind !== 'property') return false
   if (st.owner !== player) return false
-  if (!ownsWholeGroup(board, state, player, tile.group)) return false
-  if (groupHasMortgage(board, state, tile.group)) return false
+  if (state.settings.requireMonopolyToBuild && !ownsWholeGroup(board, state, player, tile.group)) {
+    return false
+  }
+  if (ownedGroupHasMortgage(board, state, player, tile.group)) return false
   if (st.houses >= 5) return false
   if (p.cash < tile.houseCost) return false
   if (state.settings.evenBuild) {
-    const min = Math.min(...housesInGroup(board, state, tile.group))
+    const houses = ownedHousesInGroup(board, state, player, tile.group)
+    const min = Math.min(...houses)
     if (st.houses > min) return false
   }
   return true
@@ -229,7 +272,7 @@ function canSellHouses(
   if (st.owner !== player) return false
   if (st.houses <= 0) return false
   if (state.settings.evenBuild) {
-    const max = Math.max(...housesInGroup(board, state, tile.group))
+    const max = Math.max(...ownedHousesInGroup(board, state, player, tile.group))
     if (st.houses < max) return false
   }
   return true
@@ -241,13 +284,17 @@ function canMortgage(
   player: PlayerId,
   tileIndex: TileIndex,
 ): boolean {
+  if (!state.settings.allowMortgage) return false
   const tile = board.tiles[tileIndex]
   const st = state.tiles[tileIndex]
   const p = state.players[player]
   if (!tile || !st || !p || p.status !== 'active') return false
   if (!isBuyable(tile)) return false
   if (st.owner !== player || st.mortgaged) return false
-  if (tile.kind === 'property' && housesInGroup(board, state, tile.group).some((h) => h > 0)) {
+  if (
+    tile.kind === 'property' &&
+    ownedHousesInGroup(board, state, player, tile.group).some((h) => h > 0)
+  ) {
     return false
   }
   return true
@@ -265,7 +312,7 @@ function canUnmortgage(
   if (!tile || !st || !p || p.status !== 'active') return false
   if (!isBuyable(tile)) return false
   if (st.owner !== player || !st.mortgaged) return false
-  return p.cash >= unmortgageCost(tile.price)
+  return p.cash >= unmortgageCost(tile.price, state.settings.mortgageFee)
 }
 
 function maxLiquidationValue(board: Board, state: GameState, player: PlayerId): number {
@@ -278,7 +325,7 @@ function maxLiquidationValue(board: Board, state: GameState, player: PlayerId): 
     if (tile.kind === 'property' && st.houses > 0) {
       total += st.houses * houseRefund(tile.houseCost)
     }
-    if (!st.mortgaged) {
+    if (!st.mortgaged && state.settings.allowMortgage) {
       total += mortgageValue(tile.price)
     }
   }
@@ -295,6 +342,7 @@ function computeRent(
   const st = state.tiles[tileIndex]
   if (!tile || !st || !isBuyable(tile) || st.owner === null || st.mortgaged) return 0
   const owner = st.owner
+  if (state.settings.noRentInJail && state.players[owner]?.inJail) return 0
   if (tile.kind === 'property') {
     const rung = tile.rent[Math.min(st.houses, 5)] ?? 0
     if (st.houses > 0) return rung
@@ -311,7 +359,95 @@ function computeRent(
   return mult * Math.max(diceSum, 0)
 }
 
-function checkGameEnd(state: GameState, events: GameEvent[]): boolean {
+export function playerNetWorth(game: Game, playerId: PlayerId): number {
+  const p = game.state.players[playerId]
+  if (!p) return 0
+  return computeNetWorth(game.board, game.state, playerId)
+}
+
+function computeNetWorth(board: Board, state: GameState, playerId: PlayerId): number {
+  const p = state.players[playerId]
+  if (!p) return 0
+  let total = p.cash
+  for (const [i, tile] of board.tiles.entries()) {
+    const st = state.tiles[i]
+    if (!st || st.owner !== playerId || !isBuyable(tile)) continue
+    total += st.mortgaged ? mortgageValue(tile.price) : tile.price
+    if (tile.kind === 'property' && st.houses > 0) {
+      total += st.houses * tile.houseCost
+    }
+  }
+  return total
+}
+
+function pickLeaderByNetWorth(board: Board, state: GameState): PlayerState | null {
+  const alive = activePlayers(state)
+  if (alive.length === 0) return null
+  let best = alive[0] as PlayerState
+  let bestWorth = computeNetWorth(board, state, best.id)
+  for (let i = 1; i < alive.length; i++) {
+    const cand = alive[i] as PlayerState
+    const worth = computeNetWorth(board, state, cand.id)
+    if (
+      worth > bestWorth ||
+      (worth === bestWorth && cand.cash > best.cash) ||
+      (worth === bestWorth && cand.cash === best.cash && cand.id < best.id)
+    ) {
+      best = cand
+      bestWorth = worth
+    }
+  }
+  return best
+}
+
+/**
+ * Re-seeds the PRNG after a host migration without altering cash, tiles,
+ * pending decisions, or sequence counter. Bumps `state.epoch`.
+ */
+export function reseedAfterMigration(game: Game, newSeed: number): Game {
+  const nextState = cloneValue(game.state)
+  nextState.rng = seedRng(newSeed)
+  nextState.epoch += 1
+  return { board: game.board, decks: game.decks, state: nextState }
+}
+
+function checkMonopolyWin(
+  board: Board,
+  state: GameState,
+  events: GameEvent[],
+  candidates?: readonly PlayerId[],
+): boolean {
+  const target = state.settings.monopolyWinCount
+  if (target <= 0 || state.winner !== null) return false
+  const pool = candidates
+    ? candidates
+        .map((id) => state.players[id])
+        .filter((p): p is PlayerState => Boolean(p && p.status === 'active'))
+    : activePlayers(state)
+  const qualifiers = pool.filter((p) => countCompletedMonopolies(board, state, p.id) >= target)
+  if (qualifiers.length === 0) return false
+  let winner = qualifiers[0] as PlayerState
+  if (qualifiers.length > 1) {
+    qualifiers.sort((a, b) => {
+      const aTurn = a.id === state.turn.player ? 1 : 0
+      const bTurn = b.id === state.turn.player ? 1 : 0
+      if (bTurn !== aTurn) return bTurn - aTurn
+      const aw = computeNetWorth(board, state, a.id)
+      const bw = computeNetWorth(board, state, b.id)
+      if (bw !== aw) return bw - aw
+      if (b.cash !== a.cash) return b.cash - a.cash
+      return a.id - b.id
+    })
+    winner = qualifiers[0] as PlayerState
+  }
+  state.winner = winner.id
+  state.pending = []
+  state.resume = null
+  events.push({ type: 'gameEnded', winner: winner.id, reason: 'monopolyWin' })
+  return true
+}
+
+function checkGameEnd(board: Board, state: GameState, events: GameEvent[]): boolean {
   const alive = activePlayers(state)
   if (alive.length === 1) {
     const winner = alive[0] as PlayerState
@@ -321,6 +457,21 @@ function checkGameEnd(state: GameState, events: GameEvent[]): boolean {
     events.push({ type: 'gameEnded', winner: winner.id, reason: 'lastStanding' })
     return true
   }
+  const bkLimit = state.settings.bankruptciesToEnd
+  if (bkLimit > 0) {
+    const bankruptCount = state.players.length - alive.length
+    if (bankruptCount >= bkLimit) {
+      const winner = pickLeaderByNetWorth(board, state)
+      if (winner) {
+        state.winner = winner.id
+        state.pending = []
+        state.resume = null
+        events.push({ type: 'gameEnded', winner: winner.id, reason: 'bankruptcyLimit' })
+        return true
+      }
+    }
+  }
+  if (checkMonopolyWin(board, state, events)) return true
   return false
 }
 
@@ -371,9 +522,19 @@ function bankruptPlayer(
     if (cred && cred.status === 'active') {
       cred.cash += cashLeft
       cred.jailCards += cardsLeft
-      for (const st of state.tiles) {
-        if (st.owner === playerId) {
-          st.owner = creditor
+      if (state.settings.bankruptcyAssets === 'creditor') {
+        for (const st of state.tiles) {
+          if (st.owner === playerId) {
+            st.owner = creditor
+          }
+        }
+      } else {
+        for (const st of state.tiles) {
+          if (st.owner === playerId) {
+            st.owner = null
+            st.mortgaged = false
+            st.houses = 0
+          }
         }
       }
     } else {
@@ -393,24 +554,112 @@ function bankruptPlayer(
   }
   state.pending = state.pending.filter((pend) => !('player' in pend && pend.player === playerId))
   events.push({ type: 'bankrupt', player: playerId, creditor })
-  checkGameEnd(state, events)
+  checkGameEnd(board, state, events)
 }
 
-function advanceTurn(state: GameState, events: GameEvent[]): void {
-  if (checkGameEnd(state, events)) return
+function bankruptToSplit(
+  board: Board,
+  state: GameState,
+  events: GameEvent[],
+  playerId: PlayerId,
+  recipients: readonly PlayerId[],
+): void {
+  const p = state.players[playerId]
+  if (!p || p.status === 'bankrupt') return
+
+  let houseValue = 0
+  for (const [i, tile] of board.tiles.entries()) {
+    const st = state.tiles[i]
+    if (!st || st.owner !== playerId) continue
+    if (tile.kind === 'property' && st.houses > 0) {
+      houseValue += st.houses * houseRefund(tile.houseCost)
+      st.houses = 0
+    }
+  }
+  if (houseValue > 0) {
+    pushCash(state, events, playerId, houseValue, 'sell')
+  }
+
+  const cashLeft = p.cash
+  p.cash = 0
+  p.jailCards = 0
+  p.inJail = false
+  p.jailAttempts = 0
+  p.doubles = 0
+  p.status = 'bankrupt'
+
+  const activeRecipients = recipients
+    .map((id) => state.players[id])
+    .filter((o): o is PlayerState => Boolean(o && o.id !== playerId && o.status === 'active'))
+
+  if (activeRecipients.length === 0) {
+    state.bank += cashLeft
+  } else {
+    const per = Math.floor(cashLeft / activeRecipients.length)
+    let distributed = 0
+    for (const r of activeRecipients) {
+      if (per > 0) {
+        r.cash += per
+        distributed += per
+        events.push({ type: 'cash', player: r.id, amount: per, reason: 'transfer' })
+      }
+    }
+    state.bank += cashLeft - distributed
+  }
+
+  for (const st of state.tiles) {
+    if (st.owner === playerId) {
+      st.owner = null
+      st.mortgaged = false
+      st.houses = 0
+    }
+  }
+
+  if (state.resume?.player === playerId) {
+    state.resume = null
+  }
+  state.pending = state.pending.filter((pend) => !('player' in pend && pend.player === playerId))
+  events.push({ type: 'bankrupt', player: playerId, creditor: 'bank' })
+  checkGameEnd(board, state, events)
+}
+
+function advanceTurn(board: Board, state: GameState, events: GameEvent[]): void {
+  if (checkGameEnd(board, state, events)) return
   const prev = state.turn.player
   const prevPlayer = state.players[prev]
   if (prevPlayer) {
     prevPlayer.doubles = 0
   }
-  const count = state.players.length
-  let next = (prev + 1) % count
-  for (let tries = 0; tries < count; tries++) {
-    const candidate = state.players[next]
-    if (candidate && candidate.status === 'active') break
-    next = (next + 1) % count
+  const nextIndex = state.turn.index + 1
+  if (state.settings.turnLimit > 0 && nextIndex >= state.settings.turnLimit) {
+    const winner = pickLeaderByNetWorth(board, state)
+    if (winner) {
+      state.winner = winner.id
+      state.pending = []
+      state.resume = null
+      events.push({ type: 'gameEnded', winner: winner.id, reason: 'turnLimit' })
+      return
+    }
   }
-  state.turn = { player: next, index: state.turn.index + 1 }
+  const count = state.players.length
+  const order =
+    state.turnOrder && state.turnOrder.length === count
+      ? state.turnOrder
+      : Array.from({ length: count }, (_, i) => i)
+  const prevPos = order.indexOf(prev)
+  let cursor = prevPos >= 0 ? (prevPos + 1) % order.length : 0
+  let next = order[cursor] ?? (prev + 1) % count
+  for (let tries = 0; tries < order.length; tries++) {
+    const candidateId = order[cursor] ?? 0
+    const candidate = state.players[candidateId]
+    if (candidate && candidate.status === 'active') {
+      next = candidateId
+      break
+    }
+    cursor = (cursor + 1) % order.length
+  }
+  state.turn = { player: next, index: nextIndex }
+  state.turnTrades = 0
   events.push({ type: 'turnStarted', player: next, index: state.turn.index })
   const nextPlayer = state.players[next] as PlayerState
   state.pending = [
@@ -423,6 +672,7 @@ function advanceTurn(state: GameState, events: GameEvent[]): void {
 }
 
 function finishTurnStep(
+  board: Board,
   state: GameState,
   events: GameEvent[],
   playerId: PlayerId,
@@ -431,18 +681,36 @@ function finishTurnStep(
   if (state.winner !== null) return
   const p = state.players[playerId]
   if (p?.status !== 'active') {
-    advanceTurn(state, events)
+    advanceTurn(board, state, events)
     return
   }
   if (p.inJail) {
     events.push({ type: 'turnEnded', player: playerId })
-    advanceTurn(state, events)
+    advanceTurn(board, state, events)
     return
   }
   if (grantExtraRoll && p.doubles > 0) {
     state.pending = [{ id: nextPendingId(state), kind: 'roll', player: playerId }]
   } else {
     state.pending = [{ id: nextPendingId(state), kind: 'manage', player: playerId }]
+  }
+}
+
+function finishLandingOutcome(
+  board: Board,
+  state: GameState,
+  events: GameEvent[],
+  playerId: PlayerId,
+  outcome: 'pending' | 'jailed' | 'bankrupt' | 'continue',
+  grantExtraRoll: boolean,
+): void {
+  if (outcome === 'continue') {
+    finishTurnStep(board, state, events, playerId, grantExtraRoll)
+  } else if (outcome === 'jailed') {
+    events.push({ type: 'turnEnded', player: playerId })
+    advanceTurn(board, state, events)
+  } else if (outcome === 'bankrupt' && state.winner === null) {
+    advanceTurn(board, state, events)
   }
 }
 
@@ -489,18 +757,23 @@ function autoLiquidateNonActive(
     }
   }
 
-  // Mortgage unmortgaged tiles in tile order.
-  for (const [i, tile] of board.tiles.entries()) {
-    if (p.cash >= need) return
-    const st = state.tiles[i]
-    if (!st || st.owner !== playerId || !isBuyable(tile) || st.mortgaged) continue
-    if (tile.kind === 'property' && housesInGroup(board, state, tile.group).some((h) => h > 0)) {
-      continue
+  // Mortgage unmortgaged tiles in tile order (when mortgaging is enabled).
+  if (state.settings.allowMortgage) {
+    for (const [i, tile] of board.tiles.entries()) {
+      if (p.cash >= need) return
+      const st = state.tiles[i]
+      if (!st || st.owner !== playerId || !isBuyable(tile) || st.mortgaged) continue
+      if (
+        tile.kind === 'property' &&
+        ownedHousesInGroup(board, state, playerId, tile.group).some((h) => h > 0)
+      ) {
+        continue
+      }
+      const val = mortgageValue(tile.price)
+      st.mortgaged = true
+      pushCash(state, events, playerId, val, 'mortgage')
+      events.push({ type: 'mortgaged', player: playerId, tile: i })
     }
-    const val = mortgageValue(tile.price)
-    st.mortgaged = true
-    pushCash(state, events, playerId, val, 'mortgage')
-    events.push({ type: 'mortgaged', player: playerId, tile: i })
   }
 
   if (p.cash < need) {
@@ -702,19 +975,23 @@ function resolveCard(
               settlePayment(board, state, events, playerId, per, other.id, 'transfer', false, true)
             }
           } else {
-            // Collect into bank debt if total exceeds current cash
-            const outcome = settlePayment(
-              board,
-              state,
-              events,
-              playerId,
-              total,
-              'bank',
-              'card',
-              false,
-              true,
-            )
-            if (outcome !== 'paid') return outcome === 'bankrupt' ? 'bankrupt' : 'pending'
+            const splitTo = others.map((o) => o.id)
+            if (maxLiquidationValue(board, state, playerId) < total) {
+              bankruptToSplit(board, state, events, playerId, splitTo)
+              return 'bankrupt'
+            }
+            state.pending = [
+              {
+                id: nextPendingId(state),
+                kind: 'debt',
+                player: playerId,
+                creditor: 'bank',
+                amount: total,
+                splitTo,
+              },
+            ]
+            events.push({ type: 'debt', player: playerId, creditor: 'bank', amount: total })
+            return 'pending'
           }
         }
         break
@@ -800,6 +1077,7 @@ function resolveLanding(
     case 'rail':
     case 'utility': {
       if (st.owner === null) {
+        if (state.settings.firstLapNoBuy && p.laps === 0) return 'continue'
         state.pending = [
           {
             id: nextPendingId(state),
@@ -842,9 +1120,28 @@ function resolveLanding(
             tile: tileIndex,
             amount: rent,
           })
-          return 'continue'
+        } else {
+          return outcome === 'bankrupt' ? 'bankrupt' : 'pending'
         }
-        return outcome === 'bankrupt' ? 'bankrupt' : 'pending'
+      }
+      if (state.settings.allowBuyout && state.winner === null) {
+        const owner = st.owner
+        const ownerState = state.players[owner]
+        const cost = buyoutPrice(board, state, tileIndex)
+        const lapBlocked = state.settings.firstLapNoBuy && p.laps === 0
+        if (cost !== null && !lapBlocked && ownerState?.status === 'active' && p.cash >= cost) {
+          state.pending = [
+            {
+              id: nextPendingId(state),
+              kind: 'buyout',
+              player: playerId,
+              owner,
+              tile: tileIndex,
+              price: cost,
+            },
+          ]
+          return 'pending'
+        }
       }
       return 'continue'
     }
@@ -887,11 +1184,97 @@ function finalizeAuction(
   }
   events.push({ type: 'auctionEnded', tile: auction.tile, winner })
 
+  if (winner !== null && checkMonopolyWin(board, state, events, [winner])) {
+    return
+  }
+
   const turnPlayer = state.turn.player
   const tp = state.players[turnPlayer]
   const grantExtra = Boolean(tp && tp.doubles > 0 && !tp.inJail && tp.status === 'active')
   void board
-  finishTurnStep(state, events, turnPlayer, grantExtra)
+  finishTurnStep(board, state, events, turnPlayer, grantExtra)
+}
+
+function findTrade(state: GameState): Extract<Pending, { kind: 'trade' }> | null {
+  for (const p of state.pending) {
+    if (p.kind === 'trade') return p
+  }
+  return null
+}
+
+function canTradeTile(
+  board: Board,
+  state: GameState,
+  player: PlayerId,
+  tileIndex: TileIndex,
+): boolean {
+  const tile = board.tiles[tileIndex]
+  const st = state.tiles[tileIndex]
+  if (!tile || !st || !isBuyable(tile)) return false
+  if (st.owner !== player) return false
+  if (
+    tile.kind === 'property' &&
+    ownedHousesInGroup(board, state, player, tile.group).some((h) => h > 0)
+  ) {
+    return false
+  }
+  return true
+}
+
+export function tradableTiles(game: Game, player: PlayerId): TileIndex[] {
+  const out: TileIndex[] = []
+  for (let i = 0; i < game.board.tiles.length; i++) {
+    if (canTradeTile(game.board, game.state, player, i)) out.push(i)
+  }
+  return out
+}
+
+function isTradeBundleEmpty(bundle: TradeBundle): boolean {
+  return bundle.cash === 0 && bundle.jailCards === 0 && bundle.tiles.length === 0
+}
+
+function validateTradeBundle(
+  board: Board,
+  state: GameState,
+  ownerId: PlayerId,
+  bundle: TradeBundle,
+  command: Command,
+): void {
+  const owner = state.players[ownerId]
+  if (owner?.status !== 'active') {
+    throw new IllegalMoveError('trade participant is not active', command)
+  }
+  if (!Number.isInteger(bundle.cash) || bundle.cash < 0 || bundle.cash > owner.cash) {
+    throw new IllegalMoveError('invalid trade cash amount', command)
+  }
+  if (
+    !Number.isInteger(bundle.jailCards) ||
+    bundle.jailCards < 0 ||
+    bundle.jailCards > owner.jailCards
+  ) {
+    throw new IllegalMoveError('invalid trade jail cards count', command)
+  }
+  const seen = new Set<TileIndex>()
+  for (const tileIndex of bundle.tiles) {
+    if (!Number.isInteger(tileIndex) || tileIndex < 0 || tileIndex >= board.tiles.length) {
+      throw new IllegalMoveError('invalid trade tile index', command)
+    }
+    if (seen.has(tileIndex)) {
+      throw new IllegalMoveError('duplicate tile in trade bundle', command)
+    }
+    seen.add(tileIndex)
+    if (!canTradeTile(board, state, ownerId, tileIndex)) {
+      throw new IllegalMoveError('tile cannot be traded', command)
+    }
+  }
+}
+
+function cloneTradeBundle(bundle: TradeBundle): TradeBundle {
+  return {
+    cash: bundle.cash,
+    tiles: [...bundle.tiles],
+    jailCards: bundle.jailCards,
+  }
 }
 
 function findAuction(state: GameState): Extract<Pending, { kind: 'auction' }> | null {
@@ -946,6 +1329,34 @@ export function createGame(config: GameConfig): Step {
     houses: 0,
   }))
 
+  const turnOrder = playerStates.map((_, idx) => idx)
+  if (settings.randomizeTurnOrder) {
+    shuffleInPlace(turnOrder, rng)
+  }
+  const firstPlayer = turnOrder[0] ?? 0
+
+  if (settings.startingProperties > 0) {
+    const buyables: TileIndex[] = []
+    for (const [i, tile] of board.tiles.entries()) {
+      if (isBuyable(tile)) buyables.push(i)
+    }
+    shuffleInPlace(buyables, rng)
+    const perPlayer = Math.min(
+      settings.startingProperties,
+      Math.floor(buyables.length / playerStates.length),
+    )
+    let dealIdx = 0
+    for (let round = 0; round < perPlayer; round++) {
+      for (const pid of turnOrder) {
+        const tileIdx = buyables[dealIdx]
+        dealIdx += 1
+        if (tileIdx !== undefined && tileStates[tileIdx]) {
+          tileStates[tileIdx].owner = pid
+        }
+      }
+    }
+  }
+
   const state: GameState = {
     v: 1,
     modeId: config.modeId ?? 'custom',
@@ -955,8 +1366,9 @@ export function createGame(config: GameConfig): Step {
     epoch: 0,
     players: playerStates,
     tiles: tileStates,
-    turn: { player: 0, index: 0 },
-    pending: [{ id: 1, kind: 'roll', player: 0 }],
+    turn: { player: firstPlayer, index: 0 },
+    ...(settings.randomizeTurnOrder ? { turnOrder } : {}),
+    pending: [{ id: 1, kind: 'roll', player: firstPlayer }],
     resume: null,
     decks: { luck: luckDeck, market: marketDeck },
     pot: 0,
@@ -965,11 +1377,12 @@ export function createGame(config: GameConfig): Step {
     nextId: 2,
     winner: null,
     lastRoll: null,
+    turnTrades: 0,
   }
 
   const events: GameEvent[] = [
     { type: 'gameStarted' },
-    { type: 'turnStarted', player: 0, index: 0 },
+    { type: 'turnStarted', player: firstPlayer, index: 0 },
   ]
 
   return { game: { board, decks, state }, events }
@@ -995,33 +1408,32 @@ export function apply(game: Game, command: Command): Step {
       if (!pend || (pend.kind !== 'roll' && pend.kind !== 'jail')) {
         throw new IllegalMoveError('cannot roll right now', command)
       }
-      if (pend.kind === 'jail' && player.jailAttempts >= 3) {
+      if (pend.kind === 'jail' && player.jailAttempts >= state.settings.maxJailTurns) {
         throw new IllegalMoveError('all jail roll attempts used', command)
       }
 
       const dice = rollDice(state.rng)
       const sum = dice[0] + dice[1]
       const doubles = dice[0] === dice[1]
+      const isSnakeEyes = dice[0] === 1 && dice[1] === 1
       state.lastRoll = { player: command.player, dice }
       events.push({ type: 'diceRolled', player: command.player, dice, doubles })
 
       if (pend.kind === 'jail') {
         if (doubles) {
+          if (isSnakeEyes && state.settings.snakeEyesBonus > 0) {
+            pushCash(state, events, command.player, state.settings.snakeEyesBonus, 'bonus')
+          }
           player.inJail = false
           player.jailAttempts = 0
           player.doubles = 0
           events.push({ type: 'jailReleased', player: command.player, reason: 'doubles' })
           moveForward(board, state, events, command.player, sum, true)
           const outcome = resolveLanding(board, decks, state, events, command.player, sum, false)
-          if (outcome === 'continue') {
-            finishTurnStep(state, events, command.player, false)
-          } else if (outcome === 'jailed') {
-            events.push({ type: 'turnEnded', player: command.player })
-            advanceTurn(state, events)
-          }
+          finishLandingOutcome(board, state, events, command.player, outcome, false)
         } else {
           player.jailAttempts += 1
-          if (player.jailAttempts >= 3) {
+          if (player.jailAttempts >= state.settings.maxJailTurns) {
             const fine = state.settings.jailFine
             const toPot = state.settings.freeParkingJackpot
             const fineResult = settlePayment(
@@ -1050,15 +1462,12 @@ export function apply(game: Game, command: Command): Step {
                 sum,
                 false,
               )
-              if (outcome === 'continue') {
-                finishTurnStep(state, events, command.player, false)
-              } else if (outcome === 'jailed') {
-                events.push({ type: 'turnEnded', player: command.player })
-                advanceTurn(state, events)
-              }
+              finishLandingOutcome(board, state, events, command.player, outcome, false)
             } else if (fineResult === 'debt') {
               // Debt interrupted the forced move; store it to execute after payDebt.
               state.resume = { player: command.player, moveBy: sum }
+            } else if (fineResult === 'bankrupt' && state.winner === null) {
+              advanceTurn(board, state, events)
             }
           } else {
             state.pending = [{ id: nextPendingId(state), kind: 'manage', player: command.player }]
@@ -1070,24 +1479,23 @@ export function apply(game: Game, command: Command): Step {
       // Normal roll
       if (doubles) {
         player.doubles += 1
-        if (player.doubles >= 3) {
+        if (state.settings.tripleDoublesToJail && player.doubles >= 3) {
           sendToJail(board, state, events, command.player, 'doubles')
           events.push({ type: 'turnEnded', player: command.player })
-          advanceTurn(state, events)
+          advanceTurn(board, state, events)
           break
         }
       } else {
         player.doubles = 0
       }
 
+      if (isSnakeEyes && state.settings.snakeEyesBonus > 0) {
+        pushCash(state, events, command.player, state.settings.snakeEyesBonus, 'bonus')
+      }
+
       moveForward(board, state, events, command.player, sum, true)
       const outcome = resolveLanding(board, decks, state, events, command.player, sum, doubles)
-      if (outcome === 'continue') {
-        finishTurnStep(state, events, command.player, doubles)
-      } else if (outcome === 'jailed') {
-        events.push({ type: 'turnEnded', player: command.player })
-        advanceTurn(state, events)
-      }
+      finishLandingOutcome(board, state, events, command.player, outcome, doubles)
       break
     }
 
@@ -1147,7 +1555,10 @@ export function apply(game: Game, command: Command): Step {
         price: pend.price,
         via: 'buy',
       })
-      finishTurnStep(state, events, command.player, player.doubles > 0)
+      if (checkMonopolyWin(board, state, events, [command.player])) {
+        break
+      }
+      finishTurnStep(board, state, events, command.player, player.doubles > 0)
       break
     }
 
@@ -1175,7 +1586,67 @@ export function apply(game: Game, command: Command): Step {
           break
         }
       }
-      finishTurnStep(state, events, command.player, player.doubles > 0)
+      finishTurnStep(board, state, events, command.player, player.doubles > 0)
+      break
+    }
+
+    case 'buyout': {
+      const pend = findPlayerPending(state, command.player)
+      if (pend?.kind !== 'buyout') {
+        throw new IllegalMoveError('no buyout decision available', command)
+      }
+      if (player.cash < pend.price) {
+        throw new IllegalMoveError('cannot afford buyout', command)
+      }
+      const st = state.tiles[pend.tile]
+      const tile = board.tiles[pend.tile]
+      const seller = state.players[pend.owner]
+      if (
+        !st ||
+        !tile ||
+        !isBuyable(tile) ||
+        st.owner !== pend.owner ||
+        st.mortgaged ||
+        (tile.kind === 'property' && st.houses >= 5) ||
+        seller?.status !== 'active'
+      ) {
+        throw new IllegalMoveError('tile is not eligible for buyout', command)
+      }
+      player.cash -= pend.price
+      seller.cash += pend.price
+      st.owner = command.player
+      events.push({
+        type: 'cash',
+        player: command.player,
+        amount: -pend.price,
+        reason: 'buyout',
+      })
+      events.push({
+        type: 'cash',
+        player: pend.owner,
+        amount: pend.price,
+        reason: 'buyout',
+      })
+      events.push({
+        type: 'boughtOut',
+        buyer: command.player,
+        seller: pend.owner,
+        tile: pend.tile,
+        price: pend.price,
+      })
+      if (checkMonopolyWin(board, state, events, [command.player])) {
+        break
+      }
+      finishTurnStep(board, state, events, command.player, player.doubles > 0)
+      break
+    }
+
+    case 'declineBuyout': {
+      const pend = findPlayerPending(state, command.player)
+      if (pend?.kind !== 'buyout') {
+        throw new IllegalMoveError('no buyout decision to decline', command)
+      }
+      finishTurnStep(board, state, events, command.player, player.doubles > 0)
       break
     }
 
@@ -1238,7 +1709,7 @@ export function apply(game: Game, command: Command): Step {
 
     case 'sellHouses': {
       const pend = findPlayerPending(state, command.player)
-      if (!pend || (pend.kind !== 'manage' && pend.kind !== 'debt')) {
+      if (!pend || (pend.kind !== 'manage' && pend.kind !== 'debt' && pend.kind !== 'buy')) {
         throw new IllegalMoveError('cannot sell houses right now', command)
       }
       if (!canSellHouses(board, state, command.player, command.tile)) {
@@ -1259,7 +1730,7 @@ export function apply(game: Game, command: Command): Step {
 
     case 'mortgage': {
       const pend = findPlayerPending(state, command.player)
-      if (!pend || (pend.kind !== 'manage' && pend.kind !== 'debt')) {
+      if (!pend || (pend.kind !== 'manage' && pend.kind !== 'debt' && pend.kind !== 'buy')) {
         throw new IllegalMoveError('cannot mortgage right now', command)
       }
       if (!canMortgage(board, state, command.player, command.tile)) {
@@ -1290,7 +1761,13 @@ export function apply(game: Game, command: Command): Step {
       >
       const st = state.tiles[command.tile] as TileState
       st.mortgaged = false
-      pushCash(state, events, command.player, -unmortgageCost(tile.price), 'unmortgage')
+      pushCash(
+        state,
+        events,
+        command.player,
+        -unmortgageCost(tile.price, state.settings.mortgageFee),
+        'unmortgage',
+      )
       events.push({ type: 'unmortgaged', player: command.player, tile: command.tile })
       break
     }
@@ -1303,7 +1780,26 @@ export function apply(game: Game, command: Command): Step {
       if (player.cash < pend.amount) {
         throw new IllegalMoveError('not enough cash to pay debt', command)
       }
-      if (pend.creditor === 'bank') {
+      if (pend.splitTo && pend.splitTo.length > 0) {
+        player.cash -= pend.amount
+        events.push({
+          type: 'cash',
+          player: command.player,
+          amount: -pend.amount,
+          reason: 'transfer',
+        })
+        const per = Math.floor(pend.amount / pend.splitTo.length)
+        let distributed = 0
+        for (const recipientId of pend.splitTo) {
+          const rec = state.players[recipientId]
+          if (rec && rec.status === 'active' && per > 0) {
+            rec.cash += per
+            distributed += per
+            events.push({ type: 'cash', player: recipientId, amount: per, reason: 'transfer' })
+          }
+        }
+        state.bank += pend.amount - distributed
+      } else if (pend.creditor === 'bank') {
         pushCash(
           state,
           events,
@@ -1349,14 +1845,9 @@ export function apply(game: Game, command: Command): Step {
         events.push({ type: 'jailReleased', player: command.player, reason: 'served' })
         moveForward(board, state, events, command.player, moveBy, true)
         const outcome = resolveLanding(board, decks, state, events, command.player, moveBy, false)
-        if (outcome === 'continue') {
-          finishTurnStep(state, events, command.player, false)
-        } else if (outcome === 'jailed') {
-          events.push({ type: 'turnEnded', player: command.player })
-          advanceTurn(state, events)
-        }
+        finishLandingOutcome(board, state, events, command.player, outcome, false)
       } else {
-        finishTurnStep(state, events, command.player, player.doubles > 0)
+        finishTurnStep(board, state, events, command.player, player.doubles > 0)
       }
       break
     }
@@ -1366,9 +1857,13 @@ export function apply(game: Game, command: Command): Step {
       if (pend?.kind !== 'debt') {
         throw new IllegalMoveError('cannot declare bankruptcy without debt', command)
       }
-      bankruptPlayer(board, state, events, command.player, pend.creditor)
+      if (pend.splitTo && pend.splitTo.length > 0) {
+        bankruptToSplit(board, state, events, command.player, pend.splitTo)
+      } else {
+        bankruptPlayer(board, state, events, command.player, pend.creditor)
+      }
       if (state.winner === null) {
-        advanceTurn(state, events)
+        advanceTurn(board, state, events)
       }
       break
     }
@@ -1379,7 +1874,178 @@ export function apply(game: Game, command: Command): Step {
         throw new IllegalMoveError('cannot end turn right now', command)
       }
       events.push({ type: 'turnEnded', player: command.player })
-      advanceTurn(state, events)
+      advanceTurn(board, state, events)
+      break
+    }
+
+    case 'proposeTrade': {
+      if (!state.settings.allowTrading) {
+        throw new IllegalMoveError('trading is disabled', command)
+      }
+      const pend = findPlayerPending(state, command.player)
+      if (pend?.kind !== 'manage') {
+        throw new IllegalMoveError('can only propose a trade during manage step', command)
+      }
+      if (command.to === command.player) {
+        throw new IllegalMoveError('cannot trade with yourself', command)
+      }
+      const target = state.players[command.to]
+      if (target?.status !== 'active') {
+        throw new IllegalMoveError('trade target is not active', command)
+      }
+      if (isTradeBundleEmpty(command.offer) && isTradeBundleEmpty(command.request)) {
+        throw new IllegalMoveError('trade cannot be empty on both sides', command)
+      }
+      validateTradeBundle(board, state, command.player, command.offer, command)
+      validateTradeBundle(board, state, command.to, command.request, command)
+
+      const offer = cloneTradeBundle(command.offer)
+      const request = cloneTradeBundle(command.request)
+      const tradeId = nextPendingId(state)
+      state.turnTrades = (state.turnTrades ?? 0) + 1
+      state.pending = [
+        {
+          id: tradeId,
+          kind: 'trade',
+          player: command.to,
+          from: command.player,
+          to: command.to,
+          offer,
+          request,
+        },
+      ]
+      events.push({
+        type: 'tradeProposed',
+        tradeId,
+        from: command.player,
+        to: command.to,
+        offer: cloneTradeBundle(offer),
+        request: cloneTradeBundle(request),
+      })
+      break
+    }
+
+    case 'acceptTrade': {
+      const trade = findTrade(state)
+      if (!trade || trade.id !== command.tradeId) {
+        throw new IllegalMoveError('no matching pending trade', command)
+      }
+      if (command.player !== trade.to) {
+        throw new IllegalMoveError('only the recipient may accept a trade', command)
+      }
+      validateTradeBundle(board, state, trade.from, trade.offer, command)
+      validateTradeBundle(board, state, trade.to, trade.request, command)
+
+      const fromPlayer = state.players[trade.from] as PlayerState
+      const toPlayer = state.players[trade.to] as PlayerState
+      const net = trade.request.cash - trade.offer.cash
+      if (net !== 0) {
+        fromPlayer.cash += net
+        toPlayer.cash -= net
+        events.push({ type: 'cash', player: trade.from, amount: net, reason: 'trade' })
+        events.push({ type: 'cash', player: trade.to, amount: -net, reason: 'trade' })
+      }
+      for (const tileIndex of trade.offer.tiles) {
+        const st = state.tiles[tileIndex]
+        if (st) st.owner = trade.to
+      }
+      for (const tileIndex of trade.request.tiles) {
+        const st = state.tiles[tileIndex]
+        if (st) st.owner = trade.from
+      }
+      fromPlayer.jailCards += trade.request.jailCards - trade.offer.jailCards
+      toPlayer.jailCards += trade.offer.jailCards - trade.request.jailCards
+
+      events.push({
+        type: 'tradeAccepted',
+        tradeId: trade.id,
+        from: trade.from,
+        to: trade.to,
+        offer: cloneTradeBundle(trade.offer),
+        request: cloneTradeBundle(trade.request),
+      })
+      if (checkMonopolyWin(board, state, events, [trade.from, trade.to])) {
+        break
+      }
+      state.pending = [{ id: nextPendingId(state), kind: 'manage', player: state.turn.player }]
+      break
+    }
+
+    case 'rejectTrade': {
+      const trade = findTrade(state)
+      if (!trade || trade.id !== command.tradeId) {
+        throw new IllegalMoveError('no matching pending trade', command)
+      }
+      if (command.player !== trade.to) {
+        throw new IllegalMoveError('only the recipient may reject a trade', command)
+      }
+      events.push({
+        type: 'tradeRejected',
+        tradeId: trade.id,
+        from: trade.from,
+        to: trade.to,
+      })
+      state.pending = [{ id: nextPendingId(state), kind: 'manage', player: state.turn.player }]
+      break
+    }
+
+    case 'cancelTrade': {
+      const trade = findTrade(state)
+      if (!trade || trade.id !== command.tradeId) {
+        throw new IllegalMoveError('no matching pending trade', command)
+      }
+      if (command.player !== trade.from) {
+        throw new IllegalMoveError('only the proposer may cancel a trade', command)
+      }
+      events.push({
+        type: 'tradeCancelled',
+        tradeId: trade.id,
+        from: trade.from,
+        to: trade.to,
+      })
+      state.pending = [{ id: nextPendingId(state), kind: 'manage', player: state.turn.player }]
+      break
+    }
+
+    case 'counterTrade': {
+      const trade = findTrade(state)
+      if (!trade || trade.id !== command.tradeId) {
+        throw new IllegalMoveError('no matching pending trade', command)
+      }
+      if (command.player !== trade.to) {
+        throw new IllegalMoveError('only the recipient may counter a trade', command)
+      }
+      if (isTradeBundleEmpty(command.offer) && isTradeBundleEmpty(command.request)) {
+        throw new IllegalMoveError('counter trade cannot be empty on both sides', command)
+      }
+      const nextTo = trade.from
+      validateTradeBundle(board, state, command.player, command.offer, command)
+      validateTradeBundle(board, state, nextTo, command.request, command)
+
+      const offer = cloneTradeBundle(command.offer)
+      const request = cloneTradeBundle(command.request)
+      const newTradeId = nextPendingId(state)
+      state.turnTrades = (state.turnTrades ?? 0) + 1
+      state.pending = [
+        {
+          id: newTradeId,
+          kind: 'trade',
+          player: nextTo,
+          from: command.player,
+          to: nextTo,
+          offer,
+          request,
+        },
+      ]
+      events.push({
+        type: 'tradeCountered',
+        tradeId: newTradeId,
+        previousTradeId: trade.id,
+        from: command.player,
+        to: nextTo,
+        offer: cloneTradeBundle(offer),
+        request: cloneTradeBundle(request),
+      })
       break
     }
   }
@@ -1406,6 +2072,20 @@ export function legalMoves(game: Game, player: PlayerId): Command[] {
     return moves
   }
 
+  const trade = findTrade(state)
+  if (trade) {
+    if (player === trade.to) {
+      return [
+        { type: 'acceptTrade', player, tradeId: trade.id },
+        { type: 'rejectTrade', player, tradeId: trade.id },
+      ]
+    }
+    if (player === trade.from) {
+      return [{ type: 'cancelTrade', player, tradeId: trade.id }]
+    }
+    return []
+  }
+
   const pend = findPlayerPending(state, player)
   if (!pend) return []
 
@@ -1420,7 +2100,7 @@ export function legalMoves(game: Game, player: PlayerId): Command[] {
       if (p.jailCards > 0) {
         moves.push({ type: 'useJailCard', player })
       }
-      if (p.jailAttempts < 3) {
+      if (p.jailAttempts < state.settings.maxJailTurns) {
         moves.push({ type: 'roll', player })
       }
       return moves
@@ -1431,6 +2111,20 @@ export function legalMoves(game: Game, player: PlayerId): Command[] {
         moves.push({ type: 'buy', player })
       }
       moves.push({ type: 'decline', player })
+      for (let i = 0; i < board.tiles.length; i++) {
+        if (canSellHouses(board, state, player, i)) {
+          moves.push({ type: 'sellHouses', player, tile: i })
+        }
+        if (canMortgage(board, state, player, i)) moves.push({ type: 'mortgage', player, tile: i })
+      }
+      return moves
+    }
+    case 'buyout': {
+      const moves: Command[] = []
+      if (p.cash >= pend.price) {
+        moves.push({ type: 'buyout', player })
+      }
+      moves.push({ type: 'declineBuyout', player })
       return moves
     }
     case 'manage': {
@@ -1463,6 +2157,7 @@ export function legalMoves(game: Game, player: PlayerId): Command[] {
       return moves
     }
     case 'auction':
+    case 'trade':
       return []
   }
 }

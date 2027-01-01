@@ -41,12 +41,12 @@ export class SignalingClient {
     this.socket.send(encodeMessage(message))
   }
 
-  createRoom(name: string, peerId: string): void {
-    this.send(makeMessage('room:create', { name, peerId }))
+  createRoom(name: string, peerId: string, secret?: string): void {
+    this.send(makeMessage('room:create', { name, peerId, secret }))
   }
 
-  joinRoom(name: string, peerId: string): void {
-    this.send(makeMessage('room:join', { name, peerId }))
+  joinRoom(name: string, peerId: string, secret?: string): void {
+    this.send(makeMessage('room:join', { name, peerId, secret }))
   }
 
   leaveRoom(): void {

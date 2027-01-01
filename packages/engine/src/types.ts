@@ -37,6 +37,12 @@ export interface TileState {
   houses: number
 }
 
+export interface TradeBundle {
+  cash: number
+  tiles: TileIndex[]
+  jailCards: number
+}
+
 /**
  * Everything some player still has to decide. At most one decision blocks the
  * turn, except auctions, which collect an answer from several players at once.
@@ -47,6 +53,14 @@ export type Pending =
   | { id: number; kind: 'buy'; player: PlayerId; tile: TileIndex; price: number }
   | {
       id: number
+      kind: 'buyout'
+      player: PlayerId
+      owner: PlayerId
+      tile: TileIndex
+      price: number
+    }
+  | {
+      id: number
       kind: 'auction'
       tile: TileIndex
       minBid: number
@@ -54,7 +68,24 @@ export type Pending =
       responses: Partial<Record<PlayerId, number | 'pass'>>
     }
   | { id: number; kind: 'manage'; player: PlayerId }
-  | { id: number; kind: 'debt'; player: PlayerId; creditor: Creditor; amount: number }
+  | {
+      id: number
+      kind: 'debt'
+      player: PlayerId
+      creditor: Creditor
+      amount: number
+      /** When set (e.g. "pay each player" card), debt distributes evenly to these recipients instead of bank. */
+      splitTo?: PlayerId[]
+    }
+  | {
+      id: number
+      kind: 'trade'
+      player: PlayerId
+      from: PlayerId
+      to: PlayerId
+      offer: TradeBundle
+      request: TradeBundle
+    }
 
 export interface GameState {
   v: 1
@@ -68,6 +99,8 @@ export interface GameState {
   players: PlayerState[]
   tiles: TileState[]
   turn: { player: PlayerId; index: number }
+  /** Optional shuffled turn permutation (player ids) keeping `players[id].id === id` stable. */
+  turnOrder?: PlayerId[]
   pending: Pending[]
   /** Set when a debt interrupted a forced move (third failed jail roll). */
   resume: { player: PlayerId; moveBy: number } | null
@@ -80,12 +113,16 @@ export interface GameState {
   nextId: number
   winner: PlayerId | null
   lastRoll: { player: PlayerId; dice: [number, number] } | null
+  /** Count of trade proposals/counter-offers made during the current turn (resets on advanceTurn). */
+  turnTrades?: number
 }
 
 export type Command =
   | { type: 'roll'; player: PlayerId }
   | { type: 'buy'; player: PlayerId }
   | { type: 'decline'; player: PlayerId }
+  | { type: 'buyout'; player: PlayerId }
+  | { type: 'declineBuyout'; player: PlayerId }
   | { type: 'bid'; player: PlayerId; amount: number }
   | { type: 'pass'; player: PlayerId }
   | { type: 'payJailFine'; player: PlayerId }
@@ -97,10 +134,28 @@ export type Command =
   | { type: 'payDebt'; player: PlayerId }
   | { type: 'bankrupt'; player: PlayerId }
   | { type: 'endTurn'; player: PlayerId }
+  | {
+      type: 'proposeTrade'
+      player: PlayerId
+      to: PlayerId
+      offer: TradeBundle
+      request: TradeBundle
+    }
+  | { type: 'acceptTrade'; player: PlayerId; tradeId: number }
+  | { type: 'rejectTrade'; player: PlayerId; tradeId: number }
+  | { type: 'cancelTrade'; player: PlayerId; tradeId: number }
+  | {
+      type: 'counterTrade'
+      player: PlayerId
+      tradeId: number
+      offer: TradeBundle
+      request: TradeBundle
+    }
 
 export type CashReason =
   | 'salary'
   | 'buy'
+  | 'buyout'
   | 'auction'
   | 'rent'
   | 'tax'
@@ -112,6 +167,8 @@ export type CashReason =
   | 'build'
   | 'sell'
   | 'transfer'
+  | 'trade'
+  | 'bonus'
 
 export type GameEvent =
   | { type: 'gameStarted' }
@@ -120,6 +177,13 @@ export type GameEvent =
   | { type: 'moved'; player: PlayerId; from: TileIndex; to: TileIndex; passedGo: boolean }
   | { type: 'cash'; player: PlayerId; amount: number; reason: CashReason }
   | { type: 'bought'; player: PlayerId; tile: TileIndex; price: number; via: 'buy' | 'auction' }
+  | {
+      type: 'boughtOut'
+      buyer: PlayerId
+      seller: PlayerId
+      tile: TileIndex
+      price: number
+    }
   | { type: 'rentPaid'; from: PlayerId; to: PlayerId; tile: TileIndex; amount: number }
   | { type: 'mortgaged'; player: PlayerId; tile: TileIndex }
   | { type: 'unmortgaged'; player: PlayerId; tile: TileIndex }
@@ -140,7 +204,38 @@ export type GameEvent =
   | { type: 'debtPaid'; player: PlayerId; creditor: Creditor; amount: number }
   | { type: 'bankrupt'; player: PlayerId; creditor: Creditor }
   | { type: 'turnEnded'; player: PlayerId }
-  | { type: 'gameEnded'; winner: PlayerId; reason: 'lastStanding' }
+  | {
+      type: 'gameEnded'
+      winner: PlayerId
+      reason: 'lastStanding' | 'turnLimit' | 'bankruptcyLimit' | 'monopolyWin'
+    }
+  | {
+      type: 'tradeProposed'
+      tradeId: number
+      from: PlayerId
+      to: PlayerId
+      offer: TradeBundle
+      request: TradeBundle
+    }
+  | {
+      type: 'tradeCountered'
+      tradeId: number
+      previousTradeId: number
+      from: PlayerId
+      to: PlayerId
+      offer: TradeBundle
+      request: TradeBundle
+    }
+  | {
+      type: 'tradeAccepted'
+      tradeId: number
+      from: PlayerId
+      to: PlayerId
+      offer: TradeBundle
+      request: TradeBundle
+    }
+  | { type: 'tradeRejected'; tradeId: number; from: PlayerId; to: PlayerId }
+  | { type: 'tradeCancelled'; tradeId: number; from: PlayerId; to: PlayerId }
 
 export interface GameConfig {
   modeId?: string

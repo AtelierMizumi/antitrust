@@ -111,8 +111,43 @@ export const SettingsSchema = z.object({
   /** Declining to buy sends the tile to a sealed-bid auction. */
   auction: z.boolean(),
   jailFine: money,
+  /** Optional match turn cap (`0` = unlimited). */
+  turnLimit: z.number().int().min(0).max(500).default(0),
+  /** End match after this many bankruptcies (`0` = last standing only). */
+  bankruptciesToEnd: z.number().int().min(0).max(29).default(0),
+  /** Optional per-turn countdown in seconds enforced by UI/host (`0` = off). */
+  turnTimerSeconds: z.number().int().min(0).max(180).default(0),
+  /** Allow mortgaging owned properties for half their price. */
+  allowMortgage: z.boolean().default(true),
+  /** Charge 10% unmortgage fee (`ceil(price * 11 / 20)`); off = `floor(price / 2)`. */
+  mortgageFee: z.boolean().default(true),
+  /** When enabled, an owner currently in jail collects no rent. */
+  noRentInJail: z.boolean().default(false),
+  /** Allow player-to-player trading (`proposeTrade`). */
+  allowTrading: z.boolean().default(true),
+  /** Allow buying out an opponent's unmortgaged tile (without hotel) for 2× invested value. */
+  allowBuyout: z.boolean().default(false),
+  /** Shuffle turn order at game start using the seeded RNG. */
+  randomizeTurnOrder: z.boolean().default(false),
+  /** Require owning the whole color set before building houses. */
+  requireMonopolyToBuild: z.boolean().default(true),
+  /** Deal N random buyable tiles to each player at game start (`0` = off). */
+  startingProperties: z.number().int().min(0).max(3).default(0),
+  /** End match immediately when a player completes N full property sets (`0` = off). */
+  monopolyWinCount: z.number().int().min(0).max(8).default(0),
+  /** Destination of a bankrupt player's tiles when owing another player. */
+  bankruptcyAssets: z.enum(['creditor', 'bank']).default('creditor'),
+  /** Bonus paid by the bank for rolling snake eyes (1+1); `0` = off. */
+  snakeEyesBonus: money.default(0),
+  /** Players on their first lap (`laps === 0`) cannot buy or auction unowned tiles. */
+  firstLapNoBuy: z.boolean().default(false),
+  /** Send a player to jail on their third consecutive double. */
+  tripleDoublesToJail: z.boolean().default(true),
+  /** Maximum failed roll attempts in jail before the fine and move are forced. */
+  maxJailTurns: z.number().int().min(1).max(5).default(3),
 })
 export type Settings = z.infer<typeof SettingsSchema>
+export type BankruptcyAssets = Settings['bankruptcyAssets']
 
 export const ModeSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]+$/),
