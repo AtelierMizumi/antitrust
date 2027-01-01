@@ -13,11 +13,8 @@ Antitrust ships as a **single-origin Cloudflare Worker** (`@antitrust/edge`):
 Run the signaling Worker and Vite dev server side by side (Vite proxies `/rooms`, `/turn`, and `/health` to `http://127.0.0.1:8787`):
 
 ```bash
-# Terminal 1 — stateless signaling Worker
-pnpm --filter @antitrust/edge exec wrangler dev --port 8787 --local
-
-# Terminal 2 — web client
-pnpm --filter @antitrust/web exec vite --port 5173
+pnpm dev       # both, this machine only
+pnpm dev:lan   # both, open to other devices on your network
 ```
 
 ## Production deploy

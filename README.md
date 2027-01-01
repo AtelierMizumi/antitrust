@@ -37,12 +37,11 @@ Requires **Node.js ≥ 26** and **pnpm**.
 ```bash
 pnpm install
 
-# Terminal 1 — signaling Worker (WebSocket + /turn + /health)
-pnpm --filter @antitrust/edge exec wrangler dev --port 8787 --local
-
-# Terminal 2 — web client (proxies /rooms, /turn, /health to :8787)
-pnpm --filter @antitrust/web exec vite --port 5173
+pnpm dev       # signaling Worker (:8787) + web client (:5173), this machine only
+pnpm dev:lan   # same, open to other devices on your network
 ```
+
+With `dev:lan`, copied room links use the machine's LAN address. If a firewall is on, allow TCP 5173 from your network.
 
 ## Quality Checks & Build
 

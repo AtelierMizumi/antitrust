@@ -3,7 +3,9 @@ import { classicMode } from '@antitrust/content'
 import type { LobbyEmoteKind, WarmupScore } from '@antitrust/net'
 import { useRef, useState } from 'react'
 import { ENVIRONMENTS, type EnvironmentId } from '../game/environments'
-import { buildInviteUrl, type P2pRoomSnapshot } from '../game/p2pRoom'
+import { copyInvite } from '../game/invite'
+import type { P2pRoomSnapshot } from '../game/p2pRoom'
+import { roomName } from '../game/roomName'
 import { playSound } from '../game/sound'
 import { defaultAppearance, pickNextUnusedAppearance } from '../game/tokens'
 import type { BotDifficulty, Seat } from '../game/types'
@@ -127,7 +129,7 @@ export function Lobby({
   const [seatKeys, setSeatKeys] = useState<string[]>(() => seats.map((_, i) => `seat-${i}`))
   const [onlineName, setOnlineName] = useState(() => {
     if (initialJoinCode.trim()) return t(lang, 'p2p.roleGuest')
-    return seats[0]?.name || t(lang, 'lobby.namePlaceholder')
+    return roomName(seats[0]?.name ?? '', '')
   })
   const [joinCode, setJoinCode] = useState(initialJoinCode)
   const [copied, setCopied] = useState(false)
@@ -211,13 +213,8 @@ export function Lobby({
 
   async function copyInviteLink() {
     if (!p2p?.roomCode) return
-    const url = buildInviteUrl(window.location.origin, window.location.pathname, p2p.roomCode)
-    try {
-      await navigator.clipboard.writeText(url)
-    } catch {
-      // ignore clipboard errors in restricted contexts
-    }
     playSound('click', muted)
+    if (!(await copyInvite(p2p.roomCode))) return
     setCopied(true)
     window.setTimeout(() => setCopied(false), 1800)
   }
@@ -455,10 +452,10 @@ export function Lobby({
                     </div>
                     <button
                       type="button"
-                      disabled={!onlineName.trim() || p2p?.status === 'connecting'}
+                      disabled={p2p?.status === 'connecting'}
                       onClick={() => {
                         playSound('click', muted)
-                        onCreateRoom(onlineName.trim())
+                        onCreateRoom(roomName(onlineName, t(lang, 'p2p.roleHost')))
                       }}
                       className="btn-tactile btn-tactile-primary inline-flex w-full items-center justify-center gap-1.5 py-2.5 text-sm"
                     >
@@ -471,9 +468,9 @@ export function Lobby({
                     className="flex flex-col justify-between gap-3 rounded-xl border border-line bg-white/75 p-4"
                     onSubmit={(e) => {
                       e.preventDefault()
-                      if (!onlineName.trim() || !joinCode.trim()) return
+                      if (!joinCode.trim()) return
                       playSound('click', muted)
-                      onJoinRoom(onlineName.trim(), joinCode.trim())
+                      onJoinRoom(roomName(onlineName, t(lang, 'p2p.roleGuest')), joinCode.trim())
                     }}
                   >
                     <div className="flex flex-col gap-1.5">
@@ -495,9 +492,7 @@ export function Lobby({
                     </div>
                     <button
                       type="submit"
-                      disabled={
-                        !onlineName.trim() || !joinCode.trim() || p2p?.status === 'connecting'
-                      }
+                      disabled={!joinCode.trim() || p2p?.status === 'connecting'}
                       className="btn-tactile btn-tactile-neutral inline-flex w-full items-center justify-center gap-1.5 py-2.5 text-sm"
                     >
                       <UiIcon name="link" className="h-4 w-4" />

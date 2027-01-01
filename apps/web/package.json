@@ -6,6 +6,7 @@
   "description": "Antitrust game client (static SPA, deployed on Cloudflare).",
   "scripts": {
     "dev": "vite",
+    "dev:lan": "vite --mode lan",
     "test": "vitest run --passWithNoTests",
     "build": "vite build",
     "preview": "vite preview",

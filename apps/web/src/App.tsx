@@ -39,6 +39,7 @@ import {
 import { nextActor, openAuction, openTrade, pendingFor } from './game/deriveMoves'
 import { type EnvironmentId, loadSavedEnvironment, saveEnvironment } from './game/environments'
 import { auctionResponses, type LogEntry, renderBidReveal, renderEvent } from './game/eventText'
+import { copyInvite } from './game/invite'
 import {
   pickBotChatReply,
   pickBotInteractReply,
@@ -48,12 +49,7 @@ import {
 import { applyCommand, botMove, movesFor, startLocalGame } from './game/localGame'
 import { createMatchStats, type MatchStats, recordMatchEvents } from './game/matchStats'
 import { formatMoney } from './game/money'
-import {
-  buildInviteUrl,
-  P2pRoomClient,
-  type P2pRoomSnapshot,
-  parseRoomCodeFromSearch,
-} from './game/p2pRoom'
+import { P2pRoomClient, type P2pRoomSnapshot, parseRoomCodeFromSearch } from './game/p2pRoom'
 import { previewGame } from './game/previewGame'
 import {
   extractReactions,
@@ -1027,13 +1023,8 @@ export function App() {
 
   const handleCopyHeaderInvite = useCallback(async () => {
     if (!p2pSnap?.roomCode) return
-    const url = buildInviteUrl(window.location.origin, window.location.pathname, p2pSnap.roomCode)
-    try {
-      await navigator.clipboard.writeText(url)
-    } catch {
-      // ignore clipboard errors
-    }
     playSound('click', muted)
+    if (!(await copyInvite(p2pSnap.roomCode))) return
     setCopiedCode(true)
     window.setTimeout(() => setCopiedCode(false), 1600)
   }, [p2pSnap?.roomCode, muted])
