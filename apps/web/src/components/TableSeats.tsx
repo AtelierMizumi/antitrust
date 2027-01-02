@@ -1,4 +1,5 @@
 import type { Game, PlayerId, PlayerState } from '@antitrust/engine'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { CashDelta } from '../game/cashDeltas'
 import { pendingFor } from '../game/deriveMoves'
 import { formatMoney } from '../game/money'
@@ -6,6 +7,9 @@ import type { ReactionKind, SeatReaction } from '../game/reactions'
 import type { Lang, TKey } from '../i18n'
 import { pickText, t } from '../i18n'
 import { PawnSvg, ReactionBubbleSvg, UiIcon } from './SvgIcons'
+
+/** Seconds until a bot steps in for a dropped player, or `bot` once it has. */
+export type SeatPresence = number | 'bot'
 
 interface TableSeatsProps {
   game: Game
@@ -15,6 +19,7 @@ interface TableSeatsProps {
   hostPlayerId?: PlayerId | null
   reactions: SeatReaction[]
   cashDeltas?: CashDelta[]
+  presence?: ReadonlyMap<PlayerId, SeatPresence>
   layout: 'rail' | 'strip'
   canTradeWith?: (playerId: PlayerId) => boolean
   onQuickTrade?: (playerId: PlayerId) => void
@@ -91,45 +96,136 @@ export function TableSeats({
   hostPlayerId = null,
   reactions,
   cashDeltas = [],
+  presence,
   layout,
   canTradeWith,
   onQuickTrade,
   onInspectPlayer,
 }: TableSeatsProps) {
+  const turnPlayer = game.state.winner === null ? game.state.turn.player : null
+  const listRef = useRef<HTMLOListElement | null>(null)
+  useEffect(() => {
+    if (turnPlayer === null) return
+    listRef.current
+      ?.querySelector(`[data-player="${turnPlayer}"]`)
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+  }, [turnPlayer])
+
+  // One blue plate slides to whoever plays next; rows change height, so it is measured.
+  const plateRef = useRef<HTMLLIElement | null>(null)
+  useLayoutEffect(() => {
+    const plate = plateRef.current
+    const row = listRef.current?.querySelector<HTMLElement>('.seat-turn')
+    if (!plate) return
+    plate.style.opacity = row ? '1' : '0'
+    if (!row) return
+    plate.style.width = `${row.offsetWidth}px`
+    plate.style.height = `${row.offsetHeight}px`
+    plate.style.transform = `translate(${row.offsetLeft}px, ${row.offsetTop}px)`
+  })
+
   if (players.length === 0) return null
+  const rail = layout === 'rail'
 
   return (
-    <div
-      className={
-        layout === 'rail' ? 'flex w-full flex-col gap-3' : 'flex w-full gap-2 overflow-x-auto pb-1'
-      }
+    <ol
+      ref={listRef}
+      aria-label={t(lang, 'panel.players')}
+      className={`seat-list ${rail ? 'seat-list-rail' : 'seat-list-strip'}`}
     >
+      <li ref={plateRef} aria-hidden="true" className="seat-plate" />
       {players.map((p) => {
-        const isTurn = game.state.turn.player === p.id && game.state.winner === null
+        const isTurn = turnPlayer === p.id
         const pend = pendingFor(game, p.id)
         const swatches = ownedSwatches(game, p.id, lang)
-        const tileCount = swatches.length
         const reaction = reactions.find((r) => r.player === p.id)
         const delta = cashDeltas.find((d) => d.player === p.id)
         const isMe = humanIds.has(p.id)
-        const isRemoteHost = !isMe && !p.isBot && hostPlayerId !== null && p.id === hostPlayerId
-        const badgeKey: TKey = isMe
-          ? 'panel.you'
-          : p.isBot
-            ? 'panel.bot'
-            : isRemoteHost
-              ? 'panel.host'
-              : 'panel.online'
+        const isHost = !isMe && !p.isBot && hostPlayerId === p.id
+        const roleLabel = isMe ? t(lang, 'panel.you') : isHost ? t(lang, 'panel.host') : null
+        const status =
+          p.status === 'bankrupt'
+            ? { text: t(lang, 'panel.bankrupt'), tone: 'seat-status-bad' }
+            : pend?.kind === 'debt'
+              ? {
+                  text: t(lang, 'panel.debt', { amount: formatMoney(pend.amount, lang) }),
+                  tone: 'seat-status-bad',
+                }
+              : p.inJail
+                ? { text: t(lang, 'panel.inJail'), tone: 'seat-status-warn' }
+                : null
+        const gone = p.status === 'bankrupt' ? undefined : presence?.get(p.id)
+        const canTrade = rail && canTradeWith?.(p.id) === true && onQuickTrade !== undefined
 
         return (
-          <div
+          <li
             key={p.id}
-            className={`relative rounded-2xl border border-line bg-paper px-3 py-2.5 shadow-sm transition ${
-              layout === 'strip' ? 'min-w-[172px] shrink-0' : 'w-full'
-            } ${isTurn ? 'turn-pulse border-coral-dark' : ''} ${
-              p.status === 'bankrupt' ? 'opacity-50 grayscale-[0.4]' : ''
+            data-player={p.id}
+            aria-current={isTurn ? 'true' : undefined}
+            className={`seat ${isTurn ? 'seat-turn' : ''} ${
+              p.status === 'bankrupt' ? 'seat-out' : ''
             }`}
           >
+            <button
+              type="button"
+              aria-label={t(lang, 'portfolio.inspectHint', { name: p.name })}
+              onClick={() => onInspectPlayer?.(p.id)}
+              className="seat-main"
+            >
+              <span className="seat-pawn">
+                <PawnSvg token={p.token} color={p.color} size={rail ? 26 : 20} />
+              </span>
+              <span className="seat-name">
+                <span className="truncate">{p.name}</span>
+                {roleLabel !== null && roleLabel !== p.name && (
+                  <span className="seat-role">{roleLabel}</span>
+                )}
+              </span>
+              <span className="seat-cash tnum">{formatMoney(p.cash, lang)}</span>
+              {(status !== null ||
+                gone !== undefined ||
+                p.jailCards > 0 ||
+                (rail && swatches.length > 0)) && (
+                <span className="seat-detail">
+                  {gone !== undefined && (
+                    <span className="seat-status seat-status-warn tnum">
+                      {gone === 'bot'
+                        ? t(lang, 'panel.botStandIn')
+                        : t(lang, 'panel.away', { s: gone })}
+                    </span>
+                  )}
+                  {status && <span className={`seat-status ${status.tone}`}>{status.text}</span>}
+                  {rail && p.jailCards > 0 && (
+                    <span className="seat-status">
+                      {t(lang, 'panel.jailCards', { n: p.jailCards })}
+                    </span>
+                  )}
+                  {rail &&
+                    swatches.map((s) => (
+                      <span
+                        key={s.key}
+                        title={s.mortgaged ? `${s.label} (${t(lang, 'board.mortgaged')})` : s.label}
+                        className={`seat-deed ${s.complete ? 'seat-deed-set' : ''} ${
+                          s.mortgaged ? 'opacity-35' : ''
+                        }`}
+                        style={{ backgroundColor: s.color }}
+                      />
+                    ))}
+                </span>
+              )}
+            </button>
+
+            {canTrade && (
+              <button
+                type="button"
+                aria-label={t(lang, 'trade.quickWith', { name: p.name })}
+                title={t(lang, 'trade.quickWith', { name: p.name })}
+                onClick={() => onQuickTrade?.(p.id)}
+                className="seat-trade"
+              >
+                <UiIcon name="trade" className="h-4 w-4" />
+              </button>
+            )}
             {reaction && (
               <ReactionBubbleSvg
                 key={reaction.id}
@@ -137,12 +233,11 @@ export function TableSeats({
                 label={t(lang, REACTION_KEYS[reaction.kind])}
               />
             )}
-
             {delta && (
               <span
                 key={delta.id}
                 aria-hidden="true"
-                className={`cash-float tnum pointer-events-none absolute -top-2.5 right-2.5 z-30 rounded-full border border-line px-2 py-0.5 text-xs font-extrabold shadow-sm ${
+                className={`cash-float seat-delta tnum ${
                   delta.amount > 0 ? 'bg-cash-light text-ink' : 'bg-debt text-white'
                 }`}
               >
@@ -150,127 +245,9 @@ export function TableSeats({
                 {formatMoney(Math.abs(delta.amount), lang)}
               </span>
             )}
-
-            {onInspectPlayer ? (
-              <button
-                type="button"
-                aria-label={t(lang, 'portfolio.inspectHint', { name: p.name })}
-                onClick={() => onInspectPlayer(p.id)}
-                className="-mx-1.5 -my-1 flex w-[calc(100%+0.75rem)] items-center justify-between gap-2 rounded-xl px-1.5 py-1 text-left transition hover:bg-paper-warm/70 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ink"
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <PawnSvg token={p.token} color={p.color} size={28} className="shrink-0" />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1">
-                      <span className="font-display truncate text-sm font-extrabold text-ink underline-offset-2 hover:underline">
-                        {p.name}
-                      </span>
-                    </div>
-                    <span
-                      className={`inline-block rounded-md px-1.5 py-[1px] text-[10px] font-bold ${
-                        isMe
-                          ? 'bg-felt text-paper'
-                          : isRemoteHost
-                            ? 'border border-oak-dark/50 bg-gold-bright/50 text-ink'
-                            : !p.isBot
-                              ? 'border border-felt/30 bg-grass text-felt'
-                              : 'border border-line bg-paper-warm text-ink-soft'
-                      }`}
-                    >
-                      {t(lang, badgeKey)}
-                    </span>
-                  </div>
-                </div>
-                <span className="tnum font-display shrink-0 text-sm font-extrabold text-cash">
-                  {formatMoney(p.cash, lang)}
-                </span>
-              </button>
-            ) : (
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <PawnSvg token={p.token} color={p.color} size={28} className="shrink-0" />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1">
-                      <span className="font-display truncate text-sm font-extrabold text-ink">
-                        {p.name}
-                      </span>
-                    </div>
-                    <span
-                      className={`inline-block rounded-md px-1.5 py-[1px] text-[10px] font-bold ${
-                        isMe
-                          ? 'bg-felt text-paper'
-                          : isRemoteHost
-                            ? 'border border-oak-dark/50 bg-gold-bright/50 text-ink'
-                            : !p.isBot
-                              ? 'border border-felt/30 bg-grass text-felt'
-                              : 'border border-line bg-paper-warm text-ink-soft'
-                      }`}
-                    >
-                      {t(lang, badgeKey)}
-                    </span>
-                  </div>
-                </div>
-                <span className="tnum font-display shrink-0 text-sm font-extrabold text-cash">
-                  {formatMoney(p.cash, lang)}
-                </span>
-              </div>
-            )}
-
-            {swatches.length > 0 && (
-              <div className="mt-1.5 flex flex-wrap gap-1">
-                {swatches.map((s) => (
-                  <span
-                    key={s.key}
-                    title={s.mortgaged ? `${s.label} (${t(lang, 'board.mortgaged')})` : s.label}
-                    className={`inline-block h-2.5 w-2.5 rounded-[3px] border border-ink/60 ${
-                      s.mortgaged ? 'opacity-40' : ''
-                    } ${s.complete ? 'ring-1 ring-gold-bright ring-offset-[1px]' : ''}`}
-                    style={{ backgroundColor: s.color }}
-                  />
-                ))}
-              </div>
-            )}
-
-            <div className="mt-2 flex flex-wrap items-center gap-1 text-[11px] font-semibold">
-              <span className="tnum rounded-full border border-line bg-white/80 px-2 py-0.5 text-ink">
-                {t(lang, 'panel.tiles', { n: tileCount })}
-              </span>
-              {p.status === 'bankrupt' && (
-                <span className="rounded-full border border-debt/40 bg-debt/15 px-2 py-0.5 text-debt">
-                  {t(lang, 'panel.bankrupt')}
-                </span>
-              )}
-              {p.inJail && (
-                <span className="rounded-full border border-gold/40 bg-gold-bright/30 px-2 py-0.5 text-gold">
-                  {t(lang, 'panel.inJail')}
-                </span>
-              )}
-              {p.jailCards > 0 && (
-                <span className="rounded-full border border-felt/30 bg-felt/10 px-2 py-0.5 text-felt">
-                  {t(lang, 'panel.jailCards', { n: p.jailCards })}
-                </span>
-              )}
-              {pend?.kind === 'debt' && (
-                <span className="tnum rounded-full border border-debt/40 bg-debt/15 px-2 py-0.5 text-debt">
-                  {t(lang, 'panel.debt', { amount: formatMoney(pend.amount, lang) })}
-                </span>
-              )}
-              {canTradeWith?.(p.id) && onQuickTrade && (
-                <button
-                  type="button"
-                  aria-label={t(lang, 'trade.quickWith', { name: p.name })}
-                  title={t(lang, 'trade.quickWith', { name: p.name })}
-                  onClick={() => onQuickTrade(p.id)}
-                  className="ml-auto inline-flex items-center gap-1 rounded-full border border-ink bg-gold-bright/85 px-2 py-0.5 text-[10px] font-extrabold text-ink transition hover:bg-gold-bright active:scale-95"
-                >
-                  <UiIcon name="trade" className="h-3 w-3" />
-                  <span>{t(lang, 'action.trade')}</span>
-                </button>
-              )}
-            </div>
-          </div>
+          </li>
         )
       })}
-    </div>
+    </ol>
   )
 }

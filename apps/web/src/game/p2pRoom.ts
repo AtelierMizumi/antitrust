@@ -4,6 +4,7 @@ import type { Command, Game, GameEvent, PlayerId } from '@antitrust/engine'
 import { createGame, IllegalMoveError, reseedAfterMigration } from '@antitrust/engine'
 import {
   type ChatPayload,
+  type ClockPayload,
   createBrowserSocket,
   DEFAULT_ICE_SERVERS,
   HostSession,
@@ -19,6 +20,7 @@ import {
   type RtcIceServer,
   SignalingClient,
   type SocketLike,
+  type TableClock,
   type WarmupScore,
   WebRtcStarHost,
   WebRtcStarPeer,
@@ -41,7 +43,7 @@ const HEARTBEAT_MS = 10_000
 const HASH_CHECK_MS = 20_000
 const LOBBY_RATE_WINDOW_MS = 5_000
 const LOBBY_MAX_PER_WINDOW = 12
-const DEFAULT_DISCONNECT_BOT_GRACE_MS = 6_000
+export const DEFAULT_DISCONNECT_BOT_GRACE_MS = 25_000
 
 export function generateRoomCode(length = 6): string {
   const bytes = new Uint8Array(length)
@@ -239,6 +241,34 @@ function getOrCreatePeerSecret(roomCode: string): string {
   }
 }
 
+type TabStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+const seatKey = (code: string): string => `antitrust.seat.${code.toUpperCase()}`
+
+function withTabStorage<T>(
+  storage: TabStorage | undefined,
+  use: (s: TabStorage) => T,
+  fallback: T,
+): T {
+  try {
+    return use(storage ?? window.sessionStorage)
+  } catch {
+    return fallback
+  }
+}
+
+/** Marks this tab as seated in a room, so a reload goes straight back to the table. */
+export function rememberSeat(code: string, name: string, storage?: TabStorage): void {
+  withTabStorage(storage, (s) => s.setItem(seatKey(code), name), undefined)
+}
+
+export function forgetSeat(code: string, storage?: TabStorage): void {
+  withTabStorage(storage, (s) => s.removeItem(seatKey(code)), undefined)
+}
+
+export function savedSeatName(code: string, storage?: TabStorage): string | null {
+  return withTabStorage(storage, (s) => s.getItem(seatKey(code)), null)
+}
+
 export async function fetchIceServers(edgeBase?: string): Promise<RtcIceServer[]> {
   const base = (edgeBase?.trim() || '').replace(/\/+$/, '')
   const url = `${base}/turn`
@@ -283,6 +313,11 @@ export interface P2pRoomCallbacks {
   onHostMigrated?: (newHostName: string, isMe: boolean) => void
   onPeerReplacedByBot?: (name: string) => void
   onPeerReclaimed?: (name: string) => void
+  /** Host only: a dropped player is back, before or after a bot stepped in. */
+  onPeerReturned?: (player: PlayerId) => void
+  onClock?: (payload: ClockPayload) => void
+  /** Host only: this player asks for more time for whoever is on the clock. */
+  onTimeRequest?: (player: PlayerId) => void
   onError?: (code: string, message: string, fatal: boolean) => void
 }
 
@@ -325,6 +360,9 @@ export class P2pRoomClient {
   private lobbySettings: Settings = { ...classicMode.settings }
   private lobbyRateMap = new Map<string, number[]>()
   private disconnectTimers = new Map<string, number>()
+  /** When a bot takes over each dropped player's seat. */
+  private awayUntil = new Map<PlayerId, number>()
+  private lastClock: ClockPayload | null = null
   private replacedPeers = new Map<string, PlayerId>()
   private signaling: SignalingClient | null = null
   private rtcHost: WebRtcStarHost | null = null
@@ -424,6 +462,8 @@ export class P2pRoomClient {
       this.deps.clearTimeout(id)
     }
     this.disconnectTimers.clear()
+    this.awayUntil.clear()
+    this.lastClock = null
   }
 
   private setMatchSeatBotStatus(peerId: string, playerId: PlayerId, isBot: boolean): string | null {
@@ -475,11 +515,14 @@ export class P2pRoomClient {
           this.deps.clearTimeout(pendingTimer)
           this.disconnectTimers.delete(peerId)
         }
-        if (this.replacedPeers.has(peerId)) {
+        this.awayUntil.delete(playerId)
+        const replaced = this.replacedPeers.has(peerId)
+        if (replaced) {
           this.replacedPeers.delete(peerId)
           const reclaimedName = this.setMatchSeatBotStatus(peerId, playerId, false)
           if (reclaimedName) this.callbacks.onPeerReclaimed?.(reclaimedName)
         }
+        if (replaced || pendingTimer !== undefined) this.callbacks.onPeerReturned?.(playerId)
         continue
       }
 
@@ -488,16 +531,75 @@ export class P2pRoomClient {
       }
       const timerId = this.deps.setTimeout(() => {
         this.disconnectTimers.delete(peerId)
+        this.awayUntil.delete(playerId)
         if (!this.isHost || !this.hostSession) return
         if (this.reachable(peerId)) return
-        const replacedName = this.setMatchSeatBotStatus(peerId, playerId, true)
-        if (replacedName) {
-          this.replacedPeers.set(peerId, playerId)
-          this.callbacks.onPeerReplacedByBot?.(replacedName)
-        }
+        this.replaceWithBot(peerId, playerId)
       }, this.deps.disconnectBotGraceMs)
       this.disconnectTimers.set(peerId, timerId)
+      this.awayUntil.set(playerId, Date.now() + this.deps.disconnectBotGraceMs)
     }
+  }
+
+  private replaceWithBot(peerId: string, playerId: PlayerId): void {
+    const name = this.setMatchSeatBotStatus(peerId, playerId, true)
+    if (!name) return
+    this.replacedPeers.set(peerId, playerId)
+    this.callbacks.onPeerReplacedByBot?.(name)
+  }
+
+  /** Left on purpose or was sent away: nobody waits for them. */
+  private dropForGood(peerId: string): void {
+    const seat = this.hostSession?.seats.find((s) => s.peerId === peerId)
+    if (!seat || seat.playerId === null) return
+    this.replaceWithBot(peerId, seat.playerId)
+    this.rtcHost?.removePeer(peerId)
+  }
+
+  /** Dropped players, and how long each still has before a bot plays for them. */
+  awaySeats(): ClockPayload['away'] {
+    const now = Date.now()
+    return [...this.awayUntil].map(([player, until]) => ({
+      player,
+      left: Math.max(0, until - now),
+    }))
+  }
+
+  /** Host: puts the clock on every screen, this one included. */
+  shareClock(clock: TableClock | null, paused: boolean): void {
+    if (!this.isHost || !this.hostSession) return
+    this.lastClock = { clock, paused, away: this.awaySeats() }
+    this.rtcHost?.broadcast(makeMessage('clock', this.lastClock))
+    this.callbacks.onClock?.(this.lastClock)
+  }
+
+  requestTime(): void {
+    if (!this.isHost) {
+      this.rtcPeer?.send(makeMessage('clock:request', {}))
+      return
+    }
+    this.timeRequestFrom(this.peerId)
+  }
+
+  private timeRequestFrom(peerId: string): void {
+    const seat = this.hostSession?.seats.find((s) => s.peerId === peerId)
+    if (seat && seat.playerId !== null && !seat.isBot) {
+      this.callbacks.onTimeRequest?.(seat.playerId)
+    }
+  }
+
+  /** Starts over after the automatic attempts ran out, or cuts the wait for the next one short. */
+  retryConnection(): void {
+    const gaveUp = this.errorCode === 'reconnect_failed'
+    if (this.status !== 'reconnecting' && !gaveUp) return
+    if (this.reconnectTimer !== null) {
+      this.deps.clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+    this.errorCode = null
+    this.errorMessage = null
+    this.reconnectAttempts = 0
+    this.scheduleReconnect()
   }
 
   private startMaintenanceTimers(): void {
@@ -640,6 +742,7 @@ export class P2pRoomClient {
         if (this.hostSession) {
           this.hostSession.sendSnapshot(peerId)
           this.reconcileMatchPresence()
+          if (this.lastClock) this.rtcHost?.send(peerId, makeMessage('clock', this.lastClock))
         } else {
           if (this.lobbySeats.length > 0) {
             this.rtcHost?.send(peerId, makeMessage('roster', { seats: this.lobbySeats }))
@@ -678,6 +781,14 @@ export class P2pRoomClient {
       },
       onMessage: (peerId, msg) => {
         if (this.hostSession) {
+          if (msg.type === 'clock:request') {
+            this.timeRequestFrom(peerId)
+            return
+          }
+          if (msg.type === 'room:leave') {
+            this.dropForGood(peerId)
+            return
+          }
           this.hostSession.handleMessage(peerId, msg)
           return
         }
@@ -790,6 +901,10 @@ export class P2pRoomClient {
         if (msg.type === 'roster' && !this.peerSession?.game) {
           this.lobbySeats = msg.payload.seats
           this.emitSnapshot()
+          return
+        }
+        if (msg.type === 'clock') {
+          this.callbacks.onClock?.(msg.payload)
           return
         }
         this.peerSession?.handleMessage(msg)
@@ -1156,6 +1271,8 @@ export class P2pRoomClient {
     this.replacedPeers.clear()
     for (const id of this.disconnectTimers.values()) this.deps.clearTimeout(id)
     this.disconnectTimers.clear()
+    this.awayUntil.clear()
+    this.lastClock = null
     this.resetLobbyLounge()
     this.lastGame = step.game
     this.openHostSession(step.game, matchSeats, this.rtcHost).broadcastSnapshot()
@@ -1324,6 +1441,7 @@ export class P2pRoomClient {
   kickPeer(peerId: string): void {
     if (!this.isHost) return
     this.signaling?.kickPeer(peerId)
+    this.dropForGood(peerId)
   }
 
   returnToLobby(): void {
@@ -1335,6 +1453,8 @@ export class P2pRoomClient {
     this.replacedPeers.clear()
     for (const id of this.disconnectTimers.values()) this.deps.clearTimeout(id)
     this.disconnectTimers.clear()
+    this.awayUntil.clear()
+    this.lastClock = null
     this.resetLobbyLounge()
     if (this.peerSession) {
       this.peerSession.game = null
@@ -1345,6 +1465,8 @@ export class P2pRoomClient {
   leaveRoom(): void {
     this.intentionalLeave = true
     this.clearTimers()
+    // Someone who leaves on purpose is not waited for.
+    if (!this.isHost && this.rtcPeer?.isOpen()) this.rtcPeer.send(makeMessage('room:leave', {}))
     try {
       this.signaling?.leaveRoom()
     } catch {

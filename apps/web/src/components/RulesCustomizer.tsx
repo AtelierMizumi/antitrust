@@ -44,7 +44,7 @@ const NUMBER_FIELDS: Array<{
   { key: 'bankruptciesToEnd', label: 'lobby.s_bankruptciesToEnd', step: 1 },
 ]
 
-const TIMER_PRESETS = [0, 30, 45, 60] as const
+const TIMER_PRESETS = [0, 30, 45, 60, 90, 120] as const
 const START_PROP_PRESETS = [0, 1, 2, 3] as const
 const MONOPOLY_WIN_PRESETS = [0, 2, 3, 4] as const
 const JAIL_TURN_PRESETS = [1, 2, 3, 4, 5] as const
@@ -245,64 +245,62 @@ export function RulesCustomizer({
     }
   }, [advancedCount])
 
+  const summary = [
+    t(lang, 'lobby.modeSummaryCash', { amount: formatMoney(settings.startingCash, lang) }),
+    t(lang, 'lobby.modeSummarySalary', { amount: formatMoney(settings.goSalary, lang) }),
+    ...(settings.freeParkingJackpot ? [t(lang, 'lobby.modeSummaryJackpot')] : []),
+    ...(settings.turnTimerSeconds > 0
+      ? [t(lang, 'hud.timerSeconds', { s: settings.turnTimerSeconds })]
+      : []),
+    ...(settings.allowMortgage ? [] : [t(lang, 'deed.mortgageDisabled')]),
+    ...(settings.monopolyWinCount > 0
+      ? [t(lang, 'rules.setsCount', { n: settings.monopolyWinCount })]
+      : []),
+    ...(settings.allowBuyout ? [t(lang, 'lobby.modeSummaryBuyout')] : []),
+  ]
+
   const patch = (partial: Partial<Settings>) => {
     onSettingsChange({ ...settings, ...partial })
   }
 
   return (
-    <section className="flex w-full flex-col gap-4">
-      {/* Board selector */}
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-extrabold text-felt">
-          <UiIcon name="flag" className="h-3.5 w-3.5" />
-          <span>{t(lang, 'lobby.boardTitle')}</span>
+    <section className="flex w-full flex-col gap-6">
+      <fieldset className="flex flex-col gap-2" disabled={!rulesEditable}>
+        <legend className="lobby-heading pb-2">{t(lang, 'lobby.boardTitle')}</legend>
+        <div className="grid grid-cols-3 gap-2">
+          {BOARDS.map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              aria-pressed={boardId === b.id}
+              onClick={() => {
+                playSound('click', muted)
+                onBoardIdChange?.(b.id)
+              }}
+              title={t(lang, `board.vibe_${b.id}` as TKey)}
+              className={`choice flex flex-col items-start px-3 py-2.5 text-left disabled:cursor-not-allowed ${
+                boardId === b.id ? 'choice-on' : 'disabled:opacity-60'
+              }`}
+            >
+              <span className="text-sm leading-tight font-bold">{pickText(b.name, lang)}</span>
+              <span className="tnum mt-0.5 text-xs opacity-80">
+                {t(lang, 'lobby.boardTiles', { n: b.tiles.length })}
+              </span>
+            </button>
+          ))}
         </div>
-        <div className="grid grid-cols-3 gap-1.5">
-          {BOARDS.map((b) => {
-            const selected = boardId === b.id
-            return (
-              <button
-                key={b.id}
-                type="button"
-                disabled={!rulesEditable}
-                onClick={() => {
-                  playSound('click', muted)
-                  onBoardIdChange?.(b.id)
-                }}
-                title={t(lang, `board.vibe_${b.id}` as TKey)}
-                className={`flex flex-col items-start rounded-xl border-2 px-2.5 py-2 text-left transition ${
-                  selected
-                    ? 'border-felt bg-grass shadow-sm'
-                    : 'border-line bg-white/85 hover:border-ink/60'
-                } disabled:cursor-not-allowed disabled:opacity-70`}
-              >
-                <span className="font-display text-xs font-extrabold leading-tight text-ink">
-                  {pickText(b.name, lang)}
-                </span>
-                <span className="tnum mt-0.5 text-[10px] font-bold text-ink-soft">
-                  {t(lang, 'lobby.boardTiles', { n: b.tiles.length })}
-                </span>
-              </button>
-            )
-          })}
-        </div>
-      </div>
+      </fieldset>
 
-      {/* Mode presets banner */}
-      <div className="rounded-xl border-2 border-felt bg-felt p-4 text-paper shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-gold-bright">
-            <UiIcon name="sliders" className="h-3.5 w-3.5" />
-            <span>{t(lang, 'lobby.modeTitle')}</span>
-          </div>
+      <fieldset className="flex flex-col gap-2" disabled={!rulesEditable}>
+        <legend className="lobby-heading pb-2">
+          {t(lang, 'lobby.modeTitle')}
           {matchedMode === 'custom' && (
-            <span className="rounded-full border border-ink/40 bg-coral px-2 py-0.5 text-[10px] font-extrabold text-white">
+            <span className="ml-2 text-xs font-semibold text-ink-soft">
               {t(lang, 'lobby.modeCustom')} ({customCount})
             </span>
           )}
-        </div>
-
-        <div className="mt-2.5 grid grid-cols-2 gap-2">
+        </legend>
+        <div className="grid grid-cols-2 gap-2">
           {MODES.map((preset) => {
             const active =
               matchedMode === preset.id ||
@@ -311,73 +309,30 @@ export function RulesCustomizer({
               <button
                 key={preset.id}
                 type="button"
-                disabled={!rulesEditable}
+                aria-pressed={active}
                 onClick={() => {
                   playSound('click', muted)
                   onModeIdChange?.(preset.id)
                   onSettingsChange({ ...preset.settings })
                 }}
-                className={`rounded-xl border-2 px-3 py-2 text-left transition ${
-                  active
-                    ? 'border-gold-bright bg-gold-bright text-ink shadow-sm'
-                    : 'border-paper/25 bg-paper/10 text-paper hover:border-paper/60'
-                } disabled:cursor-not-allowed disabled:opacity-70`}
+                className={`choice flex flex-col items-start px-3 py-2.5 text-left disabled:cursor-not-allowed ${
+                  active ? 'choice-on' : 'disabled:opacity-60'
+                }`}
               >
-                <div className="font-display text-sm font-extrabold leading-tight">
+                <span className="text-sm leading-tight font-bold">
                   {pickText(preset.name, lang)}
-                </div>
-                <div
-                  className={`mt-0.5 line-clamp-2 text-[10px] font-semibold leading-snug ${
-                    active ? 'text-ink/80' : 'text-paper/75'
-                  }`}
-                >
+                </span>
+                <span className="mt-0.5 text-xs leading-snug opacity-80">
                   {preset.settings.turnLimit > 0
                     ? t(lang, 'lobby.modeQuickBadge', { n: preset.settings.turnLimit })
                     : pickText(preset.tagline, lang)}
-                </div>
+                </span>
               </button>
             )
           })}
         </div>
-
-        <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] font-bold">
-          <span className="tnum rounded-full bg-paper/15 px-2.5 py-0.5 text-paper">
-            {t(lang, 'lobby.modeSummaryCash', {
-              amount: formatMoney(settings.startingCash, lang),
-            })}
-          </span>
-          <span className="tnum rounded-full bg-paper/15 px-2.5 py-0.5 text-paper">
-            {t(lang, 'lobby.modeSummarySalary', {
-              amount: formatMoney(settings.goSalary, lang),
-            })}
-          </span>
-          {settings.freeParkingJackpot && (
-            <span className="rounded-full bg-gold-bright px-2.5 py-0.5 text-ink">
-              {t(lang, 'lobby.modeSummaryJackpot')}
-            </span>
-          )}
-          {settings.turnTimerSeconds > 0 && (
-            <span className="tnum rounded-full bg-paper/20 px-2.5 py-0.5 text-paper">
-              {t(lang, 'hud.timerSeconds', { s: settings.turnTimerSeconds })}
-            </span>
-          )}
-          {!settings.allowMortgage && (
-            <span className="rounded-full bg-debt/90 px-2.5 py-0.5 text-paper">
-              {t(lang, 'deed.mortgageDisabled')}
-            </span>
-          )}
-          {settings.monopolyWinCount > 0 && (
-            <span className="tnum rounded-full bg-coral px-2.5 py-0.5 text-white">
-              {t(lang, 'rules.setsCount', { n: settings.monopolyWinCount })}
-            </span>
-          )}
-          {settings.allowBuyout && (
-            <span className="rounded-full bg-gold-bright px-2.5 py-0.5 text-ink">
-              {t(lang, 'lobby.modeSummaryBuyout')}
-            </span>
-          )}
-        </div>
-      </div>
+        <p className="tnum text-sm text-ink-soft">{summary.join(', ')}</p>
+      </fieldset>
 
       <details className="rules-fold group">
         <summary className="flex cursor-pointer list-none items-center justify-between rounded-lg border border-line bg-white px-3 py-2.5 text-sm font-bold text-ink">
@@ -454,7 +409,7 @@ export function RulesCustomizer({
               <span className="text-xs font-semibold text-ink-soft">
                 {t(lang, 'lobby.s_turnTimerSeconds')}
               </span>
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-3 gap-1.5">
                 {TIMER_PRESETS.map((secs) => {
                   const active = settings.turnTimerSeconds === secs
                   return (

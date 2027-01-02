@@ -8,7 +8,7 @@ export function inviteOrigin(origin: string, lanOrigin: string | undefined): str
 }
 
 /** Browsers hide navigator.clipboard on plain-http LAN addresses; the old command still works. */
-async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text)
     return true

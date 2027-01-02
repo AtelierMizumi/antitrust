@@ -45,6 +45,13 @@ import { DIE_SIZE, FACE_NORMALS, sampleThrow, simulateThrow, type ThrowSim } fro
 import { buildEnvironment3d, type Environment3dHandle, SCENE_LOOKS } from './environment3d'
 import { disposeTree } from './meshKit'
 import { createHotelMesh, createHouseMesh, createPawnMesh } from './pawnMeshes'
+import {
+  FrameGovernor,
+  isSoftwareRenderer,
+  QUALITY_LEVELS,
+  type QualityLevel,
+  rendererName,
+} from './renderQuality'
 import { STAMP_HIT, StreetFx, slamPose } from './streetFx'
 import {
   createCardDeckTexture,
@@ -88,6 +95,8 @@ export interface TabletopCallbacks {
   onDiceThrow: (power: number) => void
   onCameraStateChange: (snapshot: TabletopCameraSnapshot) => void
   onWebGLUnavailable: () => void
+  /** The browser draws on the CPU, or even the plainest 3D picture stays slow. */
+  onSlowGraphics: (reason: 'software' | 'slow') => void
 }
 
 interface HopAnim {
@@ -142,6 +151,8 @@ const PIECE_SCALE = 1.25
 const TRAY_FLOOR = 0.1
 const REST_X = 0.62
 const MAX_COINS = 60
+/** Shaders compile during the first seconds, which says nothing about the frame rate. */
+const WARM_UP_MS = 3000
 const NO_INSETS: ViewInsets = { top: 0, right: 0, bottom: 0, left: 0 }
 
 function isInputFocused(): boolean {
@@ -278,6 +289,8 @@ export class TabletopEngine {
     muted: boolean
     stage: TabletopStage
     insets?: ViewInsets
+    /** Keep the 3D table even when the browser has no hardware acceleration. */
+    allowSoftware?: boolean
     callbacks: TabletopCallbacks
   }) {
     this.container = options.container
@@ -305,8 +318,18 @@ export class TabletopEngine {
       this.callbacks.onWebGLUnavailable()
       return
     }
+    if (isSoftwareRenderer(rendererName(this.renderer.getContext()))) {
+      this.callbacks.onSlowGraphics('software')
+      if (!options.allowSoftware) {
+        this.renderer.dispose()
+        this.renderer = null
+        return
+      }
+      this.governor.level = QUALITY_LEVELS.length - 1
+      this.reportedSlow = true
+    }
     const renderer = this.renderer
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    this.applyQuality()
     renderer.toneMapping = THREE.NeutralToneMapping
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = THREE.PCFShadowMap
@@ -344,6 +367,26 @@ export class TabletopEngine {
       this.syncCenter()
     })
     this.rafId = requestAnimationFrame(this.tick)
+  }
+
+  private applyQuality() {
+    const { resolution } = this.quality
+    this.renderer?.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * resolution)
+  }
+
+  private get quality(): QualityLevel {
+    return QUALITY_LEVELS[this.governor.level] ?? { resolution: 1, shadowEvery: 1 }
+  }
+
+  /** Integrated GPUs cannot always fill the screen in time, so the picture adapts to them. */
+  private watchFrameRate(ms: number, frameMs: number) {
+    this.firstFrameMs ??= ms
+    if (ms - this.firstFrameMs < WARM_UP_MS || document.hidden) return
+    if (this.governor.frame(frameMs)) this.applyQuality()
+    if (this.governor.exhausted && !this.reportedSlow) {
+      this.reportedSlow = true
+      this.callbacks.onSlowGraphics('slow')
+    }
   }
 
   private get reduced(): boolean {
@@ -1461,10 +1504,15 @@ export class TabletopEngine {
   // ---------------------------------------------------------------- frame
 
   private frameDt = 0
+  private frameCount = 0
+  private firstFrameMs: number | null = null
+  private reportedSlow = false
+  private readonly governor = new FrameGovernor()
 
   private tick = (ms: number) => {
     if (this.disposed || !this.renderer) return
     const dt = Math.min(0.08, Math.max(0, (ms - this.lastFrameMs) / 1000))
+    this.watchFrameRate(ms, ms - this.lastFrameMs)
     this.lastFrameMs = ms
     this.frameDt = dt
     this.now = (ms - this.clockStart) / 1000
@@ -1492,6 +1540,10 @@ export class TabletopEngine {
     this.city?.update(this.now, reduced)
     this.envHandle?.update(this.now, reduced)
     this.updateCamera(dt)
+    const { shadowEvery } = this.quality
+    this.frameCount += 1
+    this.renderer.shadowMap.autoUpdate = shadowEvery === 1
+    if (this.frameCount % shadowEvery === 0) this.renderer.shadowMap.needsUpdate = true
     this.renderer.render(this.scene, this.camera)
     this.rafId = requestAnimationFrame(this.tick)
   }

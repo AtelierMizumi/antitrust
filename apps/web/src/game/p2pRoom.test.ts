@@ -6,12 +6,15 @@ import {
   buildEdgeWsUrl,
   buildInviteUrl,
   buildOnlineMatchSeats,
+  forgetSeat,
   generateRoomCode,
   P2pRoomClient,
   type P2pRoomDeps,
   type P2pRoomSnapshot,
   parseRoomCodeFromSearch,
+  rememberSeat,
   resolveMatchSettings,
+  savedSeatName,
   selectActiveSeats,
 } from './p2pRoom'
 import { createPairedRtcPool, flush, type HubSocket, InMemoryHub } from './p2pTestKit'
@@ -952,5 +955,20 @@ describe('peer secret', () => {
     expect(sent.find((p) => p.peerId === 'peer_other_2')?.secret).not.toBe(mine[0])
     host.destroy()
     other.destroy()
+  })
+
+  it('remembers the seat of this tab through a reload, until the player leaves', () => {
+    const kept = new Map<string, string>()
+    const tab = {
+      getItem: (k: string) => kept.get(k) ?? null,
+      setItem: (k: string, v: string) => void kept.set(k, v),
+      removeItem: (k: string) => void kept.delete(k),
+    }
+    expect(savedSeatName('room12', tab)).toBeNull()
+    rememberSeat('ROOM12', 'Lan', tab)
+    expect(savedSeatName('room12', tab)).toBe('Lan')
+    expect(savedSeatName('OTHER1', tab)).toBeNull()
+    forgetSeat('ROOM12', tab)
+    expect(savedSeatName('ROOM12', tab)).toBeNull()
   })
 })

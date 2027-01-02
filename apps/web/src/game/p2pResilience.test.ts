@@ -1,10 +1,32 @@
 import { classicMode } from '@antitrust/content'
 import type { Game } from '@antitrust/engine'
+import type { ClockPayload, TableClock } from '@antitrust/net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { P2pRoomClient, type P2pRoomSnapshot } from './p2pRoom'
 import { createPairedRtcPool, flush, type HubSocket, StrictHub } from './p2pTestKit'
 
+const CLOCK: TableClock = {
+  turn: 0,
+  rollId: 1,
+  key: 't0:1',
+  kind: 'turn',
+  player: 0,
+  left: 41_000,
+  limit: 60_000,
+  held: 41_000,
+  overdue: 0,
+  seq: 0,
+  gifts: 0,
+  toppedUp: false,
+  struck: false,
+  used: {},
+  strikes: {},
+}
+
 interface Player {
+  clock: ClockPayload | null
+  timeAsked: number[]
+  returned: number[]
   client: P2pRoomClient
   sockets: HubSocket[]
   /** While true, the player's network is down and every new socket dies at once. */
@@ -46,6 +68,9 @@ describe('online room resilience', () => {
       snap: null,
       game: null,
       seatsSeen: [],
+      clock: null,
+      timeAsked: [],
+      returned: [],
     } as unknown as Player
     p.client = new P2pRoomClient(
       {
@@ -56,6 +81,11 @@ describe('online room resilience', () => {
           p.game = g
           p.seatsSeen = seats.map(({ playerId, isBot }) => ({ playerId, isBot }))
         },
+        onClock: (c) => {
+          p.clock = c
+        },
+        onTimeRequest: (id) => p.timeAsked.push(id),
+        onPeerReturned: (id) => p.returned.push(id),
       },
       {
         origin: 'http://localhost:5173',
@@ -73,6 +103,8 @@ describe('online room resilience', () => {
     everyone.push(p)
     return p
   }
+
+  const clockOn = (p: Player): ClockPayload | null => p.clock
 
   const startedRoom = async () => {
     const host = player('peer_host_1')
@@ -147,7 +179,7 @@ describe('online room resilience', () => {
   it('tells the host table which seats are bots right after a hand-over, on every move', async () => {
     const { host, lan } = await startedRoom()
     lan.client.leaveRoom()
-    await settle(10_000)
+    await settle(1_000)
     expect(host.seatsSeen[1]?.isBot).toBe(true)
 
     host.client.sendCommand({ type: 'roll', player: 0 })
@@ -159,7 +191,7 @@ describe('online room resilience', () => {
     const { host } = await startedRoom()
     pool.blockLinks()
     pool.dropGuestLink(0)
-    await settle(9000)
+    await settle(30_000)
     expect(host.game?.state.players[1]?.isBot).toBe(true)
 
     pool.unblockLinks()
@@ -183,5 +215,69 @@ describe('online room resilience', () => {
     host.client.sendCommand({ type: 'roll', player: 0 })
     expect(() => host.client.sendCommand({ type: 'bid', player: 0, amount: 2 })).not.toThrow()
     expect(host.game?.state.seq).toBe(1)
+  })
+
+  it('shows every screen the host clock, including a guest who joins back late', async () => {
+    const { host, lan, mai } = await startedRoom()
+    host.client.shareClock(CLOCK, false)
+    await flush()
+    expect(lan.clock?.clock?.left).toBe(41_000)
+    mai.offline = true
+    mai.sockets.at(-1)?.close()
+    pool.dropGuestLink(1)
+    await settle(3_000)
+    host.client.shareClock({ ...CLOCK, left: 33_000 }, false)
+    mai.clock = null
+    mai.offline = false
+    await settle(20_000)
+    expect(clockOn(mai)?.clock?.left).toBe(33_000)
+  })
+
+  it('tells everyone how long a dropped player still has before a bot steps in', async () => {
+    const { host, lan, mai } = await startedRoom()
+    mai.offline = true
+    mai.sockets.at(-1)?.close()
+    pool.dropGuestLink(1)
+    await settle(5_000)
+    host.client.shareClock(CLOCK, false)
+    await flush()
+    const away = lan.clock?.away ?? []
+    expect(away).toHaveLength(1)
+    expect(away[0]?.player).toBe(2)
+    expect(away[0]?.left).toBeGreaterThan(15_000)
+    expect(away[0]?.left).toBeLessThanOrEqual(25_000)
+    expect(host.game?.state.players[2]?.isBot).toBe(false)
+    await settle(30_000)
+    expect(host.game?.state.players[2]?.isBot).toBe(true)
+    mai.offline = false
+    await settle()
+    expect(host.returned).toEqual([2])
+    host.client.shareClock(CLOCK, false)
+    await flush()
+    expect(lan.clock?.away).toEqual([])
+  })
+
+  it('passes on a request for more time with the seat the host knows, not one the guest claims', async () => {
+    const { host, lan } = await startedRoom()
+    lan.client.requestTime()
+    await flush()
+    host.client.requestTime()
+    expect(host.timeAsked).toEqual([1, 0])
+    expect(lan.timeAsked).toEqual([])
+  })
+
+  it('can try again after giving up', async () => {
+    const { lan, host } = await startedRoom()
+    lan.offline = true
+    lan.sockets.at(-1)?.close()
+    pool.dropGuestLink(0)
+    await settle(120_000)
+    expect(lan.snap?.status).toBe('error')
+    lan.offline = false
+    lan.client.retryConnection()
+    await settle()
+    expect(lan.snap?.status).toBe('connected')
+    expect(lan.snap?.p2pOpen).toBe(true)
+    expect(host.game?.state.players[1]?.isBot).toBe(false)
   })
 })
