@@ -2,7 +2,7 @@ import { networkInterfaces } from 'node:os'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
-import { pickLanAddress } from './lanAddress'
+import { pickLanAddress } from './lanAddress.ts'
 
 const PORT = 5173
 const EDGE = 'http://127.0.0.1:8787'

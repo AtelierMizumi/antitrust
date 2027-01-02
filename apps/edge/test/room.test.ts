@@ -6,7 +6,7 @@ import {
   makeMessage,
   sdpOfferSignal,
 } from '@antitrust/net'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import worker, { type Env } from '../src/index'
 
 async function openRoomSocket(code: string): Promise<WebSocket> {
@@ -610,5 +610,69 @@ describe('peer identity', () => {
     const fresh = await enter('SEC008', 'room:create', 'peer_host_1', WRONG_SECRET)
     expect(fresh.first.type).toBe('room:joined')
     fresh.ws.close()
+  })
+})
+
+describe('peers that vanish', () => {
+  afterEach(() => vi.useRealTimers())
+
+  const join = async (code: string, type: 'room:create' | 'room:join', peerId: string) => {
+    const ws = await openRoomSocket(code)
+    const seen: Message[] = []
+    const raw: string[] = []
+    ws.addEventListener('message', (ev) => {
+      if (String(ev.data) === 'pong') raw.push('pong')
+      else seen.push(decodeMessage(String(ev.data)))
+    })
+    ws.send(encodeMessage(makeMessage(type, { name: peerId, peerId, secret: 'a'.repeat(32) })))
+    await vi.waitFor(() => expect(seen.length).toBeGreaterThan(0))
+    return { ws, seen, raw }
+  }
+
+  it('hands the room over when a guest returns to a host that went silent', async () => {
+    const host = await join('GONE01', 'room:create', 'peer_host_1')
+    host.ws.send('ping')
+    await vi.waitFor(() => expect(host.raw).toEqual(['pong']))
+
+    const early = await join('GONE01', 'room:join', 'peer_guest_2')
+    expect(early.seen.some((m) => m.type === 'hostMigration')).toBe(false)
+
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 })
+    early.ws.close()
+    const back = await join('GONE01', 'room:join', 'peer_guest_2')
+    await vi.waitFor(() =>
+      expect(back.seen).toContainEqual(
+        makeMessage('hostMigration', { newHostPeerId: 'peer_guest_2' }),
+      ),
+    )
+    back.ws.close()
+  })
+
+  it('tells an older tab that it was replaced, so both do not keep reconnecting', async () => {
+    const first = await join('GONE02', 'room:create', 'peer_host_1')
+    const second = await join('GONE02', 'room:create', 'peer_host_1')
+    await vi.waitFor(() =>
+      expect(first.seen.at(-1)).toMatchObject({
+        type: 'error',
+        payload: { code: 'replaced', fatal: true },
+      }),
+    )
+    second.ws.close()
+  })
+
+  it('relays the burst of a new host answering a full room', async () => {
+    const host = await join('GONE03', 'room:create', 'peer_host_1')
+    const guest = await join('GONE03', 'room:join', 'peer_guest_2')
+    for (let i = 0; i < 250; i += 1) {
+      host.ws.send(
+        encodeMessage(makeMessage('signal', { to: 'peer_guest_2', data: sdpOfferSignal(`s${i}`) })),
+      )
+    }
+    await vi.waitFor(
+      () => expect(guest.seen.filter((m) => m.type === 'signal')).toHaveLength(250),
+      { timeout: 4000 },
+    )
+    host.ws.close()
+    guest.ws.close()
   })
 })

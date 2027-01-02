@@ -1,10 +1,22 @@
 import { DurableObject } from 'cloudflare:workers'
-import { decodeMessage, encodeMessage, type Message, makeMessage, type Seat } from '@antitrust/net'
+import {
+  decodeMessage,
+  encodeMessage,
+  KEEPALIVE_PING,
+  KEEPALIVE_PONG,
+  type Message,
+  makeMessage,
+  type Seat,
+} from '@antitrust/net'
+import type { Env } from './index'
 
 const MAX_PEERS = 30
 const MAX_MESSAGE_CHARS = 65_536
 const RATE_WINDOW_MS = 10_000
-const MAX_MESSAGES_PER_WINDOW = 60
+/** A newly promoted host answers up to 29 guests at once, each with several ICE candidates. */
+const MAX_MESSAGES_PER_WINDOW = 600
+/** Clients ping every 10 s; one this quiet has lost its network without closing the socket. */
+const SILENT_PEER_MS = 45_000
 /** How long an empty room remembers its peers, so a seat stays reserved across a full outage. */
 const EMPTY_ROOM_TTL_MS = 24 * 60 * 60 * 1000
 
@@ -65,6 +77,23 @@ function closeSafe(ws: WebSocket, code = 1000, reason = 'closed'): void {
 
 export class RoomSignalingDO extends DurableObject {
   private readonly socketTimestamps = new WeakMap<WebSocket, number[]>()
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    // Answered by the runtime, so keep-alives never wake a sleeping room.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(KEEPALIVE_PING, KEEPALIVE_PONG))
+  }
+
+  /** Peers that vanished without a goodbye would otherwise keep the host role or a seat. */
+  private dropSilentPeers(except: WebSocket): void {
+    for (const { ws, info } of this.getPeers()) {
+      const seen = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime()
+      if (ws === except || seen === undefined || Date.now() - seen < SILENT_PEER_MS) continue
+      ws.serializeAttachment(null)
+      closeSafe(ws, 1001, 'silent')
+      this.handlePeerRemoved(info)
+    }
+  }
 
   private allowMessage(ws: WebSocket): boolean {
     const now = Date.now()
@@ -228,6 +257,7 @@ export class RoomSignalingDO extends DurableObject {
       case 'room:create': {
         const { name, peerId, secret } = message.payload
         if (!(await this.authorizePeer(ws, peerId, secret))) return
+        this.dropSilentPeers(ws)
         const peers = this.getPeers()
         const existingSame = peers.find((p) => p.info.peerId === peerId)
         const existingHost = peers.find((p) => p.info.isHost && p.info.peerId !== peerId)
@@ -239,6 +269,7 @@ export class RoomSignalingDO extends DurableObject {
 
         if (existingSame && existingSame.ws !== ws) {
           existingSame.ws.serializeAttachment(null)
+          sendError(existingSame.ws, 'replaced', 'room opened in another tab', true)
           closeSafe(existingSame.ws, 1000, 'replaced')
         }
 
@@ -271,6 +302,7 @@ export class RoomSignalingDO extends DurableObject {
         const joinOrder = this.nextJoinOrder(existingSame?.info)
         if (existingSame && existingSame.ws !== ws) {
           existingSame.ws.serializeAttachment(null)
+          sendError(existingSame.ws, 'replaced', 'room opened in another tab', true)
           closeSafe(existingSame.ws, 1000, 'replaced')
         }
 
@@ -278,6 +310,8 @@ export class RoomSignalingDO extends DurableObject {
         await this.claimPeer(peerId, secret)
         sendJson(ws, makeMessage('room:joined', { peerId, isHost }))
         this.broadcastRoster()
+        // Only now: if the host is the silent one, this peer may have to take over.
+        this.dropSilentPeers(ws)
         return
       }
 

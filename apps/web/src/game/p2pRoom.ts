@@ -1,7 +1,7 @@
 import type { Settings } from '@antitrust/content'
 import { classicBoard, classicMode, getBoardById, getDecksForBoard } from '@antitrust/content'
 import type { Command, Game, GameEvent, PlayerId } from '@antitrust/engine'
-import { createGame, reseedAfterMigration } from '@antitrust/engine'
+import { createGame, IllegalMoveError, reseedAfterMigration } from '@antitrust/engine'
 import {
   type ChatPayload,
   createBrowserSocket,
@@ -35,7 +35,8 @@ import type { Seat as LocalSeat } from './types'
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const ROOM_CODE_RE = /^[A-Z0-9]{4,12}$/
 const MAX_SEATS = 30
-const MAX_RECONNECT_ATTEMPTS = 5
+/** About 40 seconds of trying, enough for a router to restart its Wi-Fi. */
+const MAX_RECONNECT_ATTEMPTS = 8
 const HEARTBEAT_MS = 10_000
 const HASH_CHECK_MS = 20_000
 const LOBBY_RATE_WINDOW_MS = 5_000
@@ -335,6 +336,8 @@ export class P2pRoomClient {
   private hostPeerId: string | null = null
   private destroyed = false
   private intentionalLeave = false
+  /** True once the server let us in, so a later refusal is an outage and not a wrong code. */
+  private admitted = false
   private reconnectAttempts = 0
   private reconnectTimer: number | null = null
   private heartbeatTimer: number | null = null
@@ -449,7 +452,15 @@ export class P2pRoomClient {
     return targetPlayer.name
   }
 
-  private reconcileMatchPresence(present: ReadonlySet<string>): void {
+  /** Listed in the room and linked to us: a player missing either cannot play. */
+  private reachable(peerId: string): boolean {
+    return (
+      this.presenceSeats.some((s) => s.peerId === peerId) &&
+      (this.rtcHost?.getConnectedPeerIds().includes(peerId) ?? false)
+    )
+  }
+
+  private reconcileMatchPresence(): void {
     const hs = this.hostSession
     if (!hs || hs.game.state.winner !== null) return
 
@@ -458,7 +469,7 @@ export class P2pRoomClient {
       const peerId = seat.peerId
       const playerId = seat.playerId
 
-      if (present.has(peerId)) {
+      if (this.reachable(peerId)) {
         const pendingTimer = this.disconnectTimers.get(peerId)
         if (pendingTimer !== undefined) {
           this.deps.clearTimeout(pendingTimer)
@@ -478,8 +489,7 @@ export class P2pRoomClient {
       const timerId = this.deps.setTimeout(() => {
         this.disconnectTimers.delete(peerId)
         if (!this.isHost || !this.hostSession) return
-        const stillPresent = this.presenceSeats.some((s) => s.peerId === peerId)
-        if (stillPresent) return
+        if (this.reachable(peerId)) return
         const replacedName = this.setMatchSeatBotStatus(peerId, playerId, true)
         if (replacedName) {
           this.replacedPeers.set(peerId, playerId)
@@ -495,6 +505,7 @@ export class P2pRoomClient {
     if (this.hashCheckTimer !== null) this.deps.clearInterval(this.hashCheckTimer)
 
     this.heartbeatTimer = this.deps.setInterval(() => {
+      this.signaling?.keepAlive()
       if (this.isHost && this.hostSession) {
         for (const id of this.rtcHost?.getConnectedPeerIds() ?? []) {
           this.hostSession.sendPing(id)
@@ -628,6 +639,7 @@ export class P2pRoomClient {
       onPeerOpen: (peerId) => {
         if (this.hostSession) {
           this.hostSession.sendSnapshot(peerId)
+          this.reconcileMatchPresence()
         } else {
           if (this.lobbySeats.length > 0) {
             this.rtcHost?.send(peerId, makeMessage('roster', { seats: this.lobbySeats }))
@@ -661,6 +673,7 @@ export class P2pRoomClient {
         this.emitSnapshot()
       },
       onPeerClose: () => {
+        this.reconcileMatchPresence()
         this.emitSnapshot()
       },
       onMessage: (peerId, msg) => {
@@ -706,8 +719,15 @@ export class P2pRoomClient {
     })
   }
 
+  /** Forgets the link before closing it, so our own hang-up is not taken for an outage. */
+  private closeRtcPeer(): void {
+    const peer = this.rtcPeer
+    this.rtcPeer = null
+    peer?.close()
+  }
+
   private setupRtcPeer(): void {
-    this.rtcPeer?.close()
+    this.closeRtcPeer()
     this.peerSession = new PeerSession({
       send: (msg) => {
         this.rtcPeer?.send(msg)
@@ -749,7 +769,7 @@ export class P2pRoomClient {
       },
     })
 
-    this.rtcPeer = new WebRtcStarPeer({
+    const peer: WebRtcStarPeer = new WebRtcStarPeer({
       iceServers: this.iceServers,
       rtcFactory: this.deps.rtcFactory,
       sendSignal: (to, data) => {
@@ -760,6 +780,7 @@ export class P2pRoomClient {
         this.emitSnapshot()
       },
       onClose: () => {
+        if (this.rtcPeer !== peer) return
         this.emitSnapshot()
         if (!this.intentionalLeave && !this.destroyed) {
           this.scheduleReconnect()
@@ -774,6 +795,7 @@ export class P2pRoomClient {
         this.peerSession?.handleMessage(msg)
       },
     })
+    this.rtcPeer = peer
   }
 
   private scheduleReconnect(): void {
@@ -797,25 +819,45 @@ export class P2pRoomClient {
   }
 
   private openSignaling(mode: 'create' | 'join'): void {
-    this.signaling?.close()
+    const previous = this.signaling
+    this.signaling = null
+    previous?.close()
     const edgeBase = getEdgeBase()
     const wsUrl = buildEdgeWsUrl(this.deps.origin, this.roomCode, edgeBase)
     const socket = this.deps.createSocket(wsUrl)
 
-    this.signaling = new SignalingClient(socket, {
-      onMessage: (msg) => this.handleSignalingMessage(msg),
+    // A socket we replaced reports its own closing later; only the current one may reconnect.
+    const signaling: SignalingClient = new SignalingClient(socket, {
+      onMessage: (msg) => {
+        if (this.signaling === signaling) this.handleSignalingMessage(msg)
+      },
       onClose: () => {
-        if (!this.intentionalLeave && !this.destroyed) {
+        if (this.signaling === signaling && !this.intentionalLeave && !this.destroyed) {
           this.scheduleReconnect()
         }
       },
     })
+    this.signaling = signaling
 
     if (mode === 'create') {
       this.signaling.createRoom(this.displayName, this.peerId, this.peerSecret)
     } else {
       this.signaling.joinRoom(this.displayName, this.peerId, this.peerSecret)
     }
+  }
+
+  /** Someone else was promoted while our connection was down: come back as a guest. */
+  private stepDown(): void {
+    this.isHost = false
+    this.hostPeerId = null
+    this.clearTimers()
+    this.replacedPeers.clear()
+    this.hostSession = null
+    this.rtcHost?.close()
+    this.rtcHost = null
+    this.status = 'reconnecting'
+    this.emitSnapshot()
+    this.openSignaling('join')
   }
 
   private handleSignalingMessage(msg: Message): void {
@@ -825,7 +867,9 @@ export class P2pRoomClient {
         this.status = 'connected'
         this.errorCode = null
         this.errorMessage = null
-        this.reconnectAttempts = 0
+        this.admitted = true
+        // A guest is only back once the host is reachable, or retries would never run out.
+        if (this.isHost || this.rtcPeer?.isOpen()) this.reconnectAttempts = 0
         // Preserve active WebRTC connections and sessions across signaling WS reconnects.
         if (this.isHost) {
           if (!this.rtcHost) this.setupRtcHost()
@@ -838,6 +882,14 @@ export class P2pRoomClient {
       }
       case 'hostMigration': {
         const { newHostPeerId } = msg.payload
+        // The link to the old host is gone for good: a retry still queued for it would drop our
+        // own signaling, and the server would hand the room on again.
+        if (this.reconnectTimer !== null) {
+          this.deps.clearTimeout(this.reconnectTimer)
+          this.reconnectTimer = null
+        }
+        this.reconnectAttempts = 0
+        this.status = 'connected'
         const oldHostPeerId = this.hostPeerId
         const matchSeats = selectActiveSeats(
           this.hostSession?.seats,
@@ -850,8 +902,7 @@ export class P2pRoomClient {
           const prevGame = this.peerSession?.game ?? this.lastGame
           this.isHost = true
           this.hostPeerId = this.peerId
-          this.rtcPeer?.close()
-          this.rtcPeer = null
+          this.closeRtcPeer()
           this.peerSession = null
           this.setupRtcHost()
           this.startMaintenanceTimers()
@@ -867,49 +918,27 @@ export class P2pRoomClient {
               return { ...s, isHost: true, isBot: false }
             }
             if (s.peerId && (s.peerId === oldHostPeerId || !presentIds.has(s.peerId))) {
-              return { ...s, peerId: null, isHost: false, isBot: true }
+              // The peer id stays on the seat, so its owner can come back and take over again.
+              this.replacedPeers.set(s.peerId, s.playerId ?? -1)
+              return { ...s, isHost: false, isBot: true }
             }
             return { ...s, isHost: false }
           })
 
           this.lobbySeats = migratedSeats
           if (!prevGame) {
+            this.replacedPeers.clear()
             this.resetLobbyLounge()
           }
           if (prevGame) {
             const reseeded = reseedAfterMigration(prevGame, Math.floor(Math.random() * 0x7fffffff))
             // Update departed human seats to bots so the new host keeps the match moving.
             for (const seat of migratedSeats) {
-              if (seat.playerId !== null && seat.isBot) {
-                const pl = reseeded.state.players[seat.playerId]
-                if (pl) pl.isBot = true
-              }
+              const pl = seat.playerId === null ? undefined : reseeded.state.players[seat.playerId]
+              if (pl) pl.isBot = seat.isBot
             }
             this.lastGame = reseeded
-            this.hostSession = new HostSession({
-              game: reseeded,
-              seats: migratedSeats,
-              transport: this.rtcHost as WebRtcStarHost,
-              onUpdate: (nextGame, events) => {
-                const prev = this.lastGame
-                this.lastGame = nextGame
-                if (prev) this.callbacks.onEvents?.(events, prev, nextGame)
-                this.callbacks.onGameState?.(nextGame, this.hostSession?.seats ?? migratedSeats)
-                this.emitSnapshot()
-              },
-              onChat: (payload) => {
-                this.callbacks.onChat?.(payload)
-              },
-              onReaction: (payload) => {
-                this.callbacks.onReaction?.(payload)
-              },
-              onLobbyActivity: (payload) => {
-                this.callbacks.onLobbyActivity?.(payload)
-              },
-              onError: (_peerId, code, message) => {
-                this.callbacks.onError?.(code, message, false)
-              },
-            })
+            this.openHostSession(reseeded, migratedSeats, this.rtcHost as unknown as WebRtcStarHost)
             this.callbacks.onGameState?.(reseeded, migratedSeats)
           }
 
@@ -950,7 +979,7 @@ export class P2pRoomClient {
           if (!this.hostSession) {
             this.syncLobbyRoster()
           } else {
-            this.reconcileMatchPresence(present)
+            this.reconcileMatchPresence()
             this.emitSnapshot()
           }
         } else {
@@ -981,6 +1010,14 @@ export class P2pRoomClient {
       }
       case 'error': {
         const { code, message, fatal } = msg.payload
+        if (this.admitted && code === 'room_exists' && this.isHost) {
+          this.stepDown()
+          return
+        }
+        if (this.admitted && code === 'room_not_found') {
+          this.scheduleReconnect()
+          return
+        }
         this.errorCode = code
         this.errorMessage = message
         if (fatal) {
@@ -1002,6 +1039,7 @@ export class P2pRoomClient {
 
   async createRoom(name: string, code?: string): Promise<string> {
     this.intentionalLeave = false
+    this.admitted = false
     this.destroyed = false
     this.roomCode = normalizeRoomCode(code ?? '') ?? generateRoomCode()
     this.displayName = name.trim() || 'Host'
@@ -1037,6 +1075,7 @@ export class P2pRoomClient {
       return false
     }
     this.intentionalLeave = false
+    this.admitted = false
     this.destroyed = false
     this.roomCode = code
     this.displayName = name.trim() || 'Guest'
@@ -1061,6 +1100,28 @@ export class P2pRoomClient {
     if (this.destroyed || this.intentionalLeave) return false
     this.openSignaling('join')
     return true
+  }
+
+  private openHostSession(game: Game, seats: NetSeat[], transport: WebRtcStarHost): HostSession {
+    const session = new HostSession({
+      game,
+      seats,
+      transport,
+      onUpdate: (nextGame, events) => {
+        const prev = this.lastGame
+        this.lastGame = nextGame
+        if (prev) this.callbacks.onEvents?.(events, prev, nextGame)
+        // Seats change hands mid-match, so always report the session's current ones.
+        this.callbacks.onGameState?.(nextGame, session.seats)
+        this.emitSnapshot()
+      },
+      onChat: (payload) => this.callbacks.onChat?.(payload),
+      onReaction: (payload) => this.callbacks.onReaction?.(payload),
+      onLobbyActivity: (payload) => this.callbacks.onLobbyActivity?.(payload),
+      onError: (_peerId, code, message) => this.callbacks.onError?.(code, message, false),
+    })
+    this.hostSession = session
+    return session
   }
 
   startMatch(
@@ -1097,32 +1158,7 @@ export class P2pRoomClient {
     this.disconnectTimers.clear()
     this.resetLobbyLounge()
     this.lastGame = step.game
-    this.hostSession = new HostSession({
-      game: step.game,
-      seats: matchSeats,
-      transport: this.rtcHost,
-      onUpdate: (nextGame, events) => {
-        const prev = this.lastGame
-        this.lastGame = nextGame
-        if (prev) this.callbacks.onEvents?.(events, prev, nextGame)
-        this.callbacks.onGameState?.(nextGame, matchSeats)
-        this.emitSnapshot()
-      },
-      onChat: (payload) => {
-        this.callbacks.onChat?.(payload)
-      },
-      onReaction: (payload) => {
-        this.callbacks.onReaction?.(payload)
-      },
-      onLobbyActivity: (payload) => {
-        this.callbacks.onLobbyActivity?.(payload)
-      },
-      onError: (_peerId, code, message) => {
-        this.callbacks.onError?.(code, message, false)
-      },
-    })
-
-    this.hostSession.broadcastSnapshot()
+    this.openHostSession(step.game, matchSeats, this.rtcHost).broadcastSnapshot()
     this.callbacks.onGameState?.(step.game, matchSeats)
     this.emitSnapshot()
     return step.game
@@ -1130,7 +1166,12 @@ export class P2pRoomClient {
 
   sendCommand(command: Command): void {
     if (this.isHost && this.hostSession) {
-      this.hostSession.submitLocalCommand(command)
+      try {
+        this.hostSession.submitLocalCommand(command)
+      } catch (err) {
+        // A guest's command got in first, so this one no longer applies.
+        if (!(err instanceof IllegalMoveError)) throw err
+      }
     } else if (!this.isHost && this.peerSession) {
       this.peerSession.sendCommand(command)
     }

@@ -395,6 +395,14 @@ export class WebRtcStarPeer {
     }
   }
 
+  /** The link died, or never came up: free it so the next connect() starts clean. */
+  private lost(): void {
+    if (this.closedNotified) return
+    this.closedNotified = true
+    this.tearDown(false)
+    this.onClose?.()
+  }
+
   async connect(hostPeerId: string): Promise<void> {
     this.tearDown(false)
     this.hostPeerId = hostPeerId
@@ -419,14 +427,7 @@ export class WebRtcStarPeer {
 
     pc.onconnectionstatechange = () => {
       if (this.pc !== pc) return
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-        const wasOpen = this.open
-        this.open = false
-        if (wasOpen && !this.closedNotified) {
-          this.closedNotified = true
-          this.onClose?.()
-        }
-      }
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') this.lost()
     }
 
     dc.onopen = () => {
@@ -454,13 +455,7 @@ export class WebRtcStarPeer {
     }
 
     dc.onclose = () => {
-      if (this.dc !== dc) return
-      const wasOpen = this.open
-      this.open = false
-      if (wasOpen && !this.closedNotified) {
-        this.closedNotified = true
-        this.onClose?.()
-      }
+      if (this.dc === dc) this.lost()
     }
 
     try {
@@ -470,6 +465,7 @@ export class WebRtcStarPeer {
       this.sendSignal(hostPeerId, sdpOfferSignal(offer.sdp))
     } catch (err) {
       this.onError?.(err)
+      if (this.pc === pc) this.lost()
     }
   }
 
