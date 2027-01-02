@@ -31,16 +31,17 @@ The world is a Vietnamese street corner: enamel house-number plates, a red lacqu
 
 One continuous table: the 3D canvas never unmounts, so lobby and match are the same place.
 
-| Moment            | What happens                                                                                  |
-| ----------------- | --------------------------------------------------------------------------------------------- |
-| Lobby to match    | Dock slides away, camera swings to the seat, pawns drop onto Start one by one, HUD slides in  |
-| Turn start        | A street sign swings in, and clears at once when the player acts                              |
-| Dice              | Rigid-body throw recorded up front and ending on the engine's values; total pops when settled |
-| Move              | Pawn hops with squash and stretch, tiles dip under it, camera follows                         |
-| Landing on a deed | Deed slides in above the action bar while the tile stays in view                              |
-| Luck / Market     | Card travels from its own deck to the hand; tap, drag or Space opens it                       |
-| Money             | Coins fly between players and a signed amount floats up                                       |
-| Reduced motion    | No camera swings or card travel; results appear in place                                      |
+| Moment            | What happens                                                                                         |
+| ----------------- | ---------------------------------------------------------------------------------------------------- |
+| Lobby to match    | Dock slides away, camera swings to the seat, pawns drop onto Start one by one, HUD slides in         |
+| Turn start        | A street sign swings in, and clears at once when the player acts                                     |
+| Dice              | Rigid-body throw recorded up front and ending on the engine's values; total pops when settled        |
+| Move              | Pawn hops with squash and stretch, tiles dip under it, camera follows                                |
+| Landing on a deed | Deed slides in above the action bar while the tile stays in view                                     |
+| Luck / Market     | Card travels from its own deck to the hand; tap, drag or Space opens it                              |
+| Live auction      | Time is an incense stick that burns down; every bid lights a new one, and the sale is stamped in red |
+| Money             | Coins fly between players and a signed amount floats up                                              |
+| Reduced motion    | No camera swings or card travel; results appear in place                                             |
 
 The event log never reveals a dice result before the dice stop.
 

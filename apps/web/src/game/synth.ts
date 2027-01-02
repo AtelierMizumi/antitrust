@@ -60,6 +60,7 @@ export const SOUND_EFFECTS = [
   'power',
   'set',
   'bid',
+  'countdown',
   'refuse',
   'debt',
   'cheer',
@@ -318,6 +319,12 @@ export function renderEffect(fx: SoundEffect, mode: Mode, sr: number): Float32Ar
       s.wood(0, 560, 0.8)
       s.wood(0.08, 700, 0.9)
       return s.finish(0.28)
+    }
+    case 'countdown': {
+      // "Going once, going twice": a fingertip on the drum skin, dry and low.
+      const s = make(0.2)
+      s.wood(0, 300, 0.7)
+      return s.finish(0.2)
     }
     case 'turn': {
       // Two calls of a street vendor's bamboo clapper, then the enamel sign rings.

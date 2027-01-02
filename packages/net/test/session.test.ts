@@ -583,4 +583,44 @@ describe('HostSession and PeerSession', () => {
       }),
     ])
   })
+
+  it('lets only the host clock drop the hammer on a live auction', () => {
+    const init = createGame({
+      board: classicBoard,
+      decks: classicDecks,
+      settings: { ...classicMode.settings, auctionStyle: 'live' },
+      players: [
+        { id: 0, name: 'Host' },
+        { id: 1, name: 'Guest' },
+      ],
+      seed: 3,
+    })
+    init.game.state.pending = [
+      {
+        id: 9,
+        kind: 'liveAuction',
+        tile: 3,
+        eligible: [0, 1],
+        highBid: 2,
+        leader: 1,
+        out: [],
+      },
+    ]
+    const replies: Message[] = []
+    const host = new HostSession({
+      game: init.game,
+      seats: [
+        { peerId: 'peer_host_1', name: 'Host', isHost: true, isBot: false, playerId: 0 },
+        { peerId: 'peer_guest_2', name: 'Guest', isHost: false, isBot: false, playerId: 1 },
+      ],
+      transport: { send: (_id, msg) => replies.push(msg), broadcast: () => {} },
+    })
+    const hammer = { type: 'hammer', player: 1, amount: 2 } as const
+    host.handleMessage('peer_guest_2', makeMessage('command', { clientSeq: 1, command: hammer }))
+    expect(replies.at(-1)).toMatchObject({ type: 'error', payload: { code: 'forbidden' } })
+    expect(host.game.state.tiles[3]?.owner).toBeNull()
+
+    host.submitLocalCommand({ ...hammer, player: 0 })
+    expect(host.game.state.tiles[3]?.owner).toBe(1)
+  })
 })

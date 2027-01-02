@@ -1,6 +1,7 @@
 import type { Card, Settings } from '@antitrust/content'
 import { classicBoard, classicMode } from '@antitrust/content'
-import type { Command, Game, GameEvent, PlayerId, TileIndex } from '@antitrust/engine'
+import type { Command, Game, GameEvent, PlayerId, Step, TileIndex } from '@antitrust/engine'
+import { IllegalMoveError } from '@antitrust/engine'
 import type { LobbyActivityPayload, LobbyEmoteKind, WarmupScore } from '@antitrust/net'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActionBar } from './components/ActionBar'
@@ -11,6 +12,7 @@ import { ChatDrawer, type ChatEntry } from './components/ChatDrawer'
 import { DeedPopover } from './components/DeedPopover'
 import { HistoryDrawer } from './components/HistoryDrawer'
 import { LandingDeed } from './components/LandingDeed'
+import { LiveAuctionFloor, type LiveSale, SALE_HOLD_MS } from './components/LiveAuctionFloor'
 import { Lobby, type LobbyMode } from './components/Lobby'
 import type { SeatEmoteBurst, WarmupRollSnapshot } from './components/LobbyLounge'
 import {
@@ -40,6 +42,14 @@ import { nextActor, openAuction, openTrade, pendingFor } from './game/deriveMove
 import { type EnvironmentId, loadSavedEnvironment, saveEnvironment } from './game/environments'
 import { auctionResponses, type LogEntry, renderBidReveal, renderEvent } from './game/eventText'
 import { copyInvite } from './game/invite'
+import {
+  auctionClockKey,
+  HAMMER_GRACE_MS,
+  hammerFor,
+  type LiveAuction,
+  openLiveAuction,
+  planBotBid,
+} from './game/liveAuction'
 import {
   pickBotChatReply,
   pickBotInteractReply,
@@ -146,6 +156,7 @@ export function App() {
   const [selectedTile, setSelectedTile] = useState<TileIndex | null>(null)
   const [activeCard, setActiveCard] = useState<Card | null>(null)
   const [auctionSummary, setAuctionSummary] = useState<AuctionSummary | null>(null)
+  const [liveSale, setLiveSale] = useState<LiveSale | null>(null)
   const [inspectedPlayer, setInspectedPlayer] = useState<PlayerId | null>(null)
   const logSeq = useRef(0)
   const chatSeq = useRef(0)
@@ -438,6 +449,7 @@ export function App() {
     setRollChargePower(0)
     setActiveCard(null)
     setAuctionSummary(null)
+    setLiveSale(null)
     setInspectedPlayer(null)
     setManageOpen(false)
     setTradeOpen(false)
@@ -508,6 +520,16 @@ export function App() {
           setEndReason(ev.reason)
         }
         if (ev.type === 'auctionEnded') {
+          const floor = openLiveAuction(prevGame)
+          if (floor) {
+            const won = sliceEvents.find((e2) => e2.type === 'auctionWon')
+            const price = won?.type === 'auctionWon' ? won.amount : 0
+            setLiveSale({
+              auction: { ...floor, highBid: price, leader: ev.winner },
+              winner: ev.winner,
+              price,
+            })
+          }
           if (reveal) {
             const wonEv = sliceEvents.find((e2) => e2.type === 'auctionWon')
             logSeq.current += 1
@@ -527,7 +549,7 @@ export function App() {
         const heard = flatBoard.current
           ? sliceEvents
           : sliceEvents.filter((e) => e.type !== 'jailed' && e.type !== 'jailReleased')
-        const sfx = soundForEvents(heard)
+        const sfx = soundForEvents(heard, nextGame.state.settings.auctionStyle)
         if (sfx) playSound(sfx, mutedRef.current)
       }
     },
@@ -1040,7 +1062,14 @@ export function App() {
       }
       const current = gameRef.current
       if (!current) return
-      const step = applyCommand(current, cmd)
+      let step: Step
+      try {
+        step = applyCommand(current, cmd)
+      } catch (err) {
+        // A faster bid, bot or clock changed the table between the click and now.
+        if (err instanceof IllegalMoveError) return
+        throw err
+      }
       gameRef.current = step.game
       setGame(step.game)
       setMatchStats((prev) => recordMatchEvents(prev, step.events))
@@ -1097,14 +1126,20 @@ export function App() {
 
   const handleBackToLobby = useCallback(() => {
     if (p2pRoomActiveRef.current && p2pRef.current) {
+      // A guest cannot end the match for everyone: mid-game, going back means leaving the room.
+      if (!isHostRef.current && game?.state.winner === null) {
+        handleLeaveRoom()
+        return
+      }
       p2pRef.current.returnToLobby()
     }
     gameRef.current = null
     setGame(null)
     clearLoungeState()
     resetMatchUiState()
-  }, [resetMatchUiState, clearLoungeState])
+  }, [game, handleLeaveRoom, resetMatchUiState, clearLoungeState])
 
+  const leavesRoom = isOnline && !p2pSnap?.isHost && game?.state.winner === null
   const isChoreographing = stagedGame !== null
   const viewGame = stagedGame ?? game
   const choreoBusyLabel =
@@ -1116,6 +1151,46 @@ export function App() {
           ? t(lang, 'action.peelingCard')
           : null
 
+  const botDifficulty = (players: Game['state']['players'], id: PlayerId): BotDifficulty => {
+    if (!isOnline) return seats[id]?.difficulty ?? 'normal'
+    const nthBot = players.slice(0, id).filter((p) => p.isBot).length
+    return seats.filter((s) => s.kind === 'bot')[nthBot]?.difficulty ?? 'normal'
+  }
+  const botDifficultyRef = useRef(botDifficulty)
+  botDifficultyRef.current = botDifficulty
+
+  // Live auctions: one countdown per price, kept by the host (or by this screen when offline).
+  const keepsTime = !isOnline || Boolean(p2pSnap?.isHost)
+  const auctionSeconds = game?.state.settings.auctionSeconds ?? 0
+  const floorKey = game && !isChoreographing ? auctionClockKey(game) : null
+  useEffect(() => {
+    if (floorKey === null || !keepsTime) return
+    const timer = window.setTimeout(
+      () => {
+        const hammer = gameRef.current && hammerFor(gameRef.current)
+        if (hammer) runCommand(hammer)
+      },
+      auctionSeconds * 1000 + HAMMER_GRACE_MS,
+    )
+    return () => window.clearTimeout(timer)
+  }, [floorKey, keepsTime, auctionSeconds, runCommand])
+  useEffect(() => {
+    if (!game || floorKey === null || !keepsTime) return
+    const plan = planBotBid(
+      game,
+      (id) => botDifficultyRef.current(game.state.players, id),
+      auctionSeconds,
+    )
+    if (!plan) return
+    const timer = window.setTimeout(() => runCommand(plan.command), plan.delayMs)
+    return () => window.clearTimeout(timer)
+  }, [game, floorKey, keepsTime, auctionSeconds, runCommand])
+  useEffect(() => {
+    if (!liveSale) return
+    const timer = window.setTimeout(() => setLiveSale(null), SALE_HOLD_MS)
+    return () => window.clearTimeout(timer)
+  }, [liveSale])
+
   // Drive bot turns automatically (only locally or on the P2P host).
   useEffect(() => {
     if (!game || game.state.winner !== null || isChoreographing || activeCard !== null) return
@@ -1126,11 +1201,7 @@ export function App() {
     const player = game.state.players[actor]
     if (!player?.isBot) return
 
-    const botConfigs = seats.filter((s) => s.kind === 'bot')
-    const botIdx = game.state.players.slice(0, actor).filter((p) => p.isBot).length
-    const difficulty: BotDifficulty = isOnline
-      ? (botConfigs[botIdx]?.difficulty ?? 'normal')
-      : (seats[actor]?.difficulty ?? 'normal')
+    const difficulty = botDifficultyRef.current(game.state.players, actor)
 
     let cancelled = false
     const timer = window.setTimeout(() => {
@@ -1144,7 +1215,7 @@ export function App() {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [game, seats, isChoreographing, activeCard, isOnline, p2pSnap?.isHost, runCommand])
+  }, [game, isChoreographing, activeCard, isOnline, p2pSnap?.isHost, runCommand])
 
   const activeHuman = useMemo(() => {
     if (!game || isChoreographing) return null
@@ -1222,7 +1293,9 @@ export function App() {
 
   // Per-turn countdown timer (enforced locally or by the P2P host). Only a new decision refills it;
   // everything the callback needs is read live, so opening a card or switching language costs nothing.
-  const turnTimerSeconds = game?.state.settings.turnTimerSeconds ?? 0
+  const liveAuction = game ? openLiveAuction(game) : null
+  // The auction floor has its own countdown.
+  const turnTimerSeconds = liveAuction ? 0 : (game?.state.settings.turnTimerSeconds ?? 0)
   const turnClockKey =
     game && game.state.winner === null ? `${game.state.epoch}:${game.state.seq}` : null
   const turnClockRef = useRef<TurnClock | null>(null)
@@ -1441,7 +1514,7 @@ export function App() {
                 className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 whitespace-nowrap px-2 py-1 text-xs sm:px-2.5"
               >
                 <UiIcon name="chat" className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t(lang, 'chat.open')}</span>
+                <span className="hidden lg:inline">{t(lang, 'chat.open')}</span>
                 {chatUnread > 0 && (
                   <span className="tnum rounded-full bg-coral px-1.5 py-[1px] text-[10px] font-extrabold text-white">
                     {chatUnread}
@@ -1465,7 +1538,7 @@ export function App() {
                 className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 whitespace-nowrap px-2 py-1 text-xs sm:px-2.5"
               >
                 <UiIcon name="sliders" className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t(lang, 'rules.open')}</span>
+                <span className="hidden lg:inline">{t(lang, 'rules.open')}</span>
                 {countCustomizedRules(game.state.settings) > 0 && (
                   <span className="tnum rounded-full bg-gold-bright px-1.5 py-[1px] text-[10px] font-extrabold text-ink">
                     {countCustomizedRules(game.state.settings)}
@@ -1481,7 +1554,7 @@ export function App() {
                 className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 whitespace-nowrap px-2 py-1 text-xs sm:px-2.5"
               >
                 <UiIcon name="history" className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t(lang, 'history.open')}</span>
+                <span className="hidden lg:inline">{t(lang, 'history.open')}</span>
                 {logs.length > 0 && (
                   <span className="tnum rounded-full bg-felt px-1.5 py-[1px] text-[10px] font-extrabold text-paper">
                     {logs.length}
@@ -1530,7 +1603,7 @@ export function App() {
               aria-label={t(lang, muted ? 'app.unmute' : 'app.mute')}
             >
               <UiIcon name={muted ? 'volumeOff' : 'volumeOn'} className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{t(lang, muted ? 'app.unmute' : 'app.mute')}</span>
+              <span className="hidden lg:inline">{t(lang, muted ? 'app.unmute' : 'app.mute')}</span>
             </button>
             <button
               type="button"
@@ -1546,7 +1619,7 @@ export function App() {
                 onClick={handleBackToLobby}
                 className="btn-tactile btn-tactile-neutral whitespace-nowrap px-2 py-1 text-[11px] sm:px-2.5 sm:text-xs"
               >
-                {t(lang, 'gameover.back')}
+                {t(lang, leavesRoom ? 'p2p.leaveRoom' : 'gameover.back')}
               </button>
             )}
           </div>
@@ -1916,6 +1989,20 @@ export function App() {
           auction={activeAuction}
           player={auctionViewer}
           lang={lang}
+          onCommand={runCommand}
+        />
+      )}
+
+      {game && ((liveAuction && !isChoreographing) || liveSale) && (
+        <LiveAuctionFloor
+          key={(liveAuction ?? liveSale?.auction)?.id}
+          game={game}
+          auction={(liveAuction ?? liveSale?.auction) as LiveAuction}
+          sale={liveAuction ? null : liveSale}
+          locals={humanIds}
+          seconds={auctionSeconds}
+          lang={lang}
+          muted={muted}
           onCommand={runCommand}
         />
       )}

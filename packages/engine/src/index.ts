@@ -4,6 +4,7 @@ export {
   createGame,
   hashState,
   IllegalMoveError,
+  LIVE_BID_STEPS,
   legalMoves,
   playerNetWorth,
   reseedAfterMigration,

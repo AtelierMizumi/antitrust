@@ -109,6 +109,15 @@ const PendingSchema = z.discriminatedUnion('kind', [
     eligible: z.array(PlayerIdSchema),
     responses: z.record(z.string(), z.union([z.number().int(), z.literal('pass')])),
   }),
+  z.object({
+    id: z.number().int(),
+    kind: z.literal('liveAuction'),
+    tile: z.number().int().nonnegative(),
+    eligible: z.array(PlayerIdSchema),
+    highBid: z.number().int().nonnegative(),
+    leader: PlayerIdSchema.nullable(),
+    out: z.array(PlayerIdSchema),
+  }),
   z.object({ id: z.number().int(), kind: z.literal('manage'), player: PlayerIdSchema }),
   z.object({
     id: z.number().int(),
@@ -152,6 +161,17 @@ const RawGameStateSchema = z.looseObject({
     .object({ player: PlayerIdSchema, dice: z.tuple([z.number().int(), z.number().int()]) })
     .nullable(),
   turnTrades: z.number().int().nonnegative().optional(),
+  refusedTrades: z
+    .array(
+      z.object({
+        from: PlayerIdSchema,
+        to: PlayerIdSchema,
+        tile: z.number().int().nonnegative(),
+        turn: z.number().int().nonnegative(),
+        times: z.number().int().positive(),
+      }),
+    )
+    .optional(),
 }) satisfies z.ZodType<GameState>
 
 /** Loose validation keeps unknown keys at runtime while exposing the exact GameState type. */
@@ -166,6 +186,7 @@ export const CommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('declineBuyout'), player: PlayerIdSchema }),
   z.object({ type: z.literal('bid'), player: PlayerIdSchema, amount: z.number().int() }),
   z.object({ type: z.literal('pass'), player: PlayerIdSchema }),
+  z.object({ type: z.literal('hammer'), player: PlayerIdSchema, amount: z.number().int() }),
   z.object({ type: z.literal('payJailFine'), player: PlayerIdSchema }),
   z.object({ type: z.literal('useJailCard'), player: PlayerIdSchema }),
   z.object({

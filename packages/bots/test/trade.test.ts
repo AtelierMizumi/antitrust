@@ -259,3 +259,114 @@ describe('bot trade evaluation', () => {
     expect(botCommand(capped, 1, 'normal')?.type).toBe('rejectTrade')
   })
 })
+
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+
+describe('bots remember refused offers', () => {
+  const group = groupTileIndices(1)
+  const missing = group[group.length - 1] as number
+
+  /** The bot (0) lacks only `missing`, which the human (1) owns. */
+  function table(): Game {
+    const init = createGame({
+      board: classicBoard,
+      decks: classicDecks,
+      settings: classicMode.settings,
+      players: [
+        { id: 0, name: 'Bot', isBot: true },
+        { id: 1, name: 'Human', isBot: false },
+      ],
+      seed: 303,
+    })
+    const state = clone(init.game.state)
+    state.pending = [{ id: 1, kind: 'manage', player: 0 }]
+    for (const i of group) state.tiles[i] = { owner: 0, mortgaged: false, houses: 0 }
+    state.tiles[missing] = { owner: 1, mortgaged: false, houses: 0 }
+    return { ...init.game, state }
+  }
+
+  const botTurn = (game: Game, later = 0): Game => ({
+    ...game,
+    state: {
+      ...game.state,
+      turnTrades: 0,
+      turn: { player: 0, index: game.state.turn.index + later },
+      pending: [{ id: 900, kind: 'manage', player: 0 }],
+    },
+  })
+  const openTrade = (game: Game) => {
+    const t = game.state.pending[0]
+    if (t?.kind !== 'trade') throw new Error('expected a trade')
+    return t
+  }
+  const propose = (game: Game): Game => {
+    const cmd = botCommand(game, 0, 'normal')
+    if (cmd?.type !== 'proposeTrade') throw new Error(`expected an offer, got ${cmd?.type}`)
+    return apply(game, cmd).game
+  }
+  const refuse = (game: Game): Game =>
+    apply(game, { type: 'rejectTrade', player: 1, tradeId: openTrade(game).id }).game
+  const counter = (game: Game, cash: number): Game =>
+    apply(game, {
+      type: 'counterTrade',
+      player: 1,
+      tradeId: openTrade(game).id,
+      offer: { cash: 0, tiles: [missing], jailCards: 0 },
+      request: { cash, tiles: [], jailCards: 0 },
+    }).game
+
+  it('does not ask for the same tile again on the following turns', () => {
+    const refused = refuse(propose(table()))
+    for (const later of [2, 4, 6]) {
+      expect(botCommand(botTurn(refused, later), 0, 'normal')?.type).toBe('endTurn')
+    }
+  })
+
+  it('comes back once, much later, with a clearly better offer, then gives up for good', () => {
+    const first = propose(table())
+    const again = propose(botTurn(refuse(first), 8))
+    const worth = (g: Game) => {
+      const { cash, tiles } = openTrade(g).offer
+      return cash + tiles.reduce((sum, i) => sum + tilePrice(i), 0)
+    }
+    expect(worth(again)).toBeGreaterThanOrEqual(worth(first) * 1.15)
+    expect(botCommand(botTurn(refuse(again), 200), 0, 'normal')?.type).toBe('endTurn')
+  })
+
+  it('treats a counter-offer as a refusal of its own price, even if it then walks away', () => {
+    const countered = counter(propose(table()), 1400)
+    const walked = apply(countered, {
+      type: 'rejectTrade',
+      player: 0,
+      tradeId: openTrade(countered).id,
+    }).game
+    expect(botCommand(botTurn(walked, 2), 0, 'normal')?.type).toBe('endTurn')
+  })
+
+  it('answers a steep counter-offer with its own best price instead of a flat no', () => {
+    const offered = propose(table())
+    const asked = 800
+    const reply = botCommand(counter(offered, asked), 0, 'normal')
+    expect(reply?.type).toBe('counterTrade')
+    if (reply?.type !== 'counterTrade') return
+    expect(reply.request).toEqual({ cash: 0, tiles: [missing], jailCards: 0 })
+    expect(reply.offer.cash).toBeLessThan(asked)
+    expect(reply.offer.cash).toBeGreaterThan(tilePrice(missing))
+
+    // That was its last word: haggling ends after one round.
+    const final = counter(apply(counter(offered, asked), reply).game, asked)
+    expect(botCommand(final, 0, 'normal')?.type).toBe('rejectTrade')
+  })
+
+  it('still asks someone else who comes to own the tile', () => {
+    const refused = botTurn(refuse(propose(table())), 2)
+    const state = clone(refused.state)
+    state.players.push({ ...clone(state.players[1]), id: 2, name: 'Other' } as never)
+    const tile = state.tiles[missing]
+    if (tile) tile.owner = 2
+    expect(botCommand({ ...refused, state }, 0, 'normal')).toMatchObject({
+      type: 'proposeTrade',
+      to: 2,
+    })
+  })
+})

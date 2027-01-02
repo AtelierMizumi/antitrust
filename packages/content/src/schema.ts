@@ -108,8 +108,12 @@ export const SettingsSchema = z.object({
   doubleRentOnFullSet: z.boolean(),
   /** Houses may only be built so that the group stays within one house of even. */
   evenBuild: z.boolean(),
-  /** Declining to buy sends the tile to a sealed-bid auction. */
+  /** Declining to buy sends the tile to auction. */
   auction: z.boolean(),
+  /** `sealed`: everyone answers once, in secret. `live`: open outcry against a countdown. */
+  auctionStyle: z.enum(['sealed', 'live']).default('sealed'),
+  /** Live auctions: seconds without a new bid before the hammer falls. */
+  auctionSeconds: z.number().int().min(3).max(30).default(8),
   jailFine: money,
   /** Optional match turn cap (`0` = unlimited). */
   turnLimit: z.number().int().min(0).max(500).default(0),

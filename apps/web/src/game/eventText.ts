@@ -208,6 +208,15 @@ export function renderEvent(game: Game, event: GameEvent, lang: Lang): Omit<LogE
         text: t(lang, 'log.auctionStarted', { tile: tile(event.tile), n: event.eligible.length }),
       }
     case 'bid':
+      if (game.state.settings.auctionStyle === 'live') {
+        return {
+          icon: 'gavel',
+          text:
+            event.amount === 'pass'
+              ? t(lang, 'log.auctionOut', { name: name(event.player) })
+              : t(lang, 'log.bid', { name: name(event.player), amount: money(event.amount) }),
+        }
+      }
       // Sealed: neither the price nor a pass may show before everyone has answered.
       return { icon: 'gavel', text: t(lang, 'log.bidSealed', { name: name(event.player) }) }
     case 'auctionWon':

@@ -1,6 +1,6 @@
 import type { BankruptcyAssets, Settings } from '@antitrust/content'
 import { BOARDS, classicMode, MODES } from '@antitrust/content'
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { formatMoney } from '../game/money'
 import {
   countAdvancedOverrides,
@@ -48,6 +48,7 @@ const TIMER_PRESETS = [0, 30, 45, 60] as const
 const START_PROP_PRESETS = [0, 1, 2, 3] as const
 const MONOPOLY_WIN_PRESETS = [0, 2, 3, 4] as const
 const JAIL_TURN_PRESETS = [1, 2, 3, 4, 5] as const
+const AUCTION_SECONDS_PRESETS = [5, 8, 12, 20] as const
 const SNAKE_EYES_PRESETS = [0, 200, 500] as const
 
 type BooleanSettingKey =
@@ -155,6 +156,69 @@ function RuleSwitchRow({
         />
       </span>
     </button>
+  )
+}
+
+function AuctionStylePicker({
+  lang,
+  settings,
+  disabled,
+  onPick,
+}: {
+  lang: Lang
+  settings: Settings
+  disabled: boolean
+  onPick: (partial: Partial<Settings>) => void
+}) {
+  const styles = [
+    { id: 'sealed', label: 'lobby.auctionSealed', desc: 'lobby.auctionSealedDesc' },
+    { id: 'live', label: 'lobby.auctionLive', desc: 'lobby.auctionLiveDesc' },
+  ] as const
+  return (
+    <div className="ml-3 flex flex-col gap-2 border-l-2 border-felt/40 py-1 pl-3">
+      <fieldset className="grid grid-cols-2 gap-1.5" disabled={disabled}>
+        <legend className="sr-only">{t(lang, 'lobby.auctionStyle')}</legend>
+        {styles.map(({ id, label, desc }) => {
+          const on = settings.auctionStyle === id
+          return (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={on}
+              onClick={() => onPick({ auctionStyle: id })}
+              className={`choice px-2.5 py-2 text-left disabled:opacity-60 ${on ? 'choice-on' : ''}`}
+            >
+              <span className="block text-xs font-extrabold">{t(lang, label)}</span>
+              <span className={`block text-[11px] leading-snug ${on ? '' : 'text-ink-soft'}`}>
+                {t(lang, desc)}
+              </span>
+            </button>
+          )
+        })}
+      </fieldset>
+      {settings.auctionStyle === 'live' && (
+        <fieldset className="flex flex-col gap-1" disabled={disabled}>
+          <legend className="mb-1 text-xs font-semibold text-ink-soft">
+            {t(lang, 'lobby.auctionSeconds')}
+          </legend>
+          <div className="grid grid-cols-4 gap-1.5">
+            {AUCTION_SECONDS_PRESETS.map((secs) => (
+              <button
+                key={secs}
+                type="button"
+                aria-pressed={settings.auctionSeconds === secs}
+                onClick={() => onPick({ auctionSeconds: secs })}
+                className={`choice tnum px-2 py-1.5 text-xs font-extrabold disabled:opacity-60 ${
+                  settings.auctionSeconds === secs ? 'choice-on' : ''
+                }`}
+              >
+                {t(lang, 'hud.timerSeconds', { s: secs })}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
+    </div>
   )
 }
 
@@ -428,17 +492,29 @@ export function RulesCustomizer({
                 const disabled =
                   !rulesEditable || (key === 'mortgageFee' && !settings.allowMortgage)
                 return (
-                  <RuleSwitchRow
-                    key={key}
-                    label={t(lang, label)}
-                    desc={t(lang, desc)}
-                    checked={settings[key]}
-                    disabled={disabled}
-                    onToggle={() => {
-                      playSound('click', muted)
-                      patch({ [key]: !settings[key] })
-                    }}
-                  />
+                  <Fragment key={key}>
+                    <RuleSwitchRow
+                      label={t(lang, label)}
+                      desc={t(lang, desc)}
+                      checked={settings[key]}
+                      disabled={disabled}
+                      onToggle={() => {
+                        playSound('click', muted)
+                        patch({ [key]: !settings[key] })
+                      }}
+                    />
+                    {key === 'auction' && settings.auction && (
+                      <AuctionStylePicker
+                        lang={lang}
+                        settings={settings}
+                        disabled={!rulesEditable}
+                        onPick={(partial) => {
+                          playSound('click', muted)
+                          patch(partial)
+                        }}
+                      />
+                    )}
+                  </Fragment>
                 )
               })}
             </div>
