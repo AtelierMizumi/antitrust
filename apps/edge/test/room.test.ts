@@ -648,6 +648,40 @@ describe('peers that vanish', () => {
     back.ws.close()
   })
 
+  it('keeps a live host when the host and its first successors went silent together', async () => {
+    await join('GONE04', 'room:create', 'peer_host_1')
+    const silent = [
+      await join('GONE04', 'room:join', 'peer_guest_2'),
+      await join('GONE04', 'room:join', 'peer_guest_3'),
+      // A host that reconnected once holds the newest socket but the oldest seat.
+      await join('GONE04', 'room:join', 'peer_host_1'),
+    ]
+    for (const peer of silent) {
+      peer.ws.send('ping')
+      await vi.waitFor(() => expect(peer.raw).toEqual(['pong']))
+    }
+    const live = await join('GONE04', 'room:join', 'peer_guest_4')
+
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 })
+    const stranger = await join('GONE04', 'room:create', 'peer_stranger_9')
+    await vi.waitFor(() =>
+      expect(stranger.seen).toContainEqual(
+        expect.objectContaining({
+          type: 'error',
+          payload: expect.objectContaining({ code: 'room_exists' }),
+        }),
+      ),
+    )
+    expect(live.seen.filter((m) => m.type === 'hostMigration')).toEqual([
+      makeMessage('hostMigration', { newHostPeerId: 'peer_guest_4' }),
+    ])
+    expect(live.seen.at(-1)).toMatchObject({
+      type: 'roster',
+      payload: { seats: [{ peerId: 'peer_guest_4', isHost: true }] },
+    })
+    live.ws.close()
+  })
+
   it('tells an older tab that it was replaced, so both do not keep reconnecting', async () => {
     const first = await join('GONE02', 'room:create', 'peer_host_1')
     const second = await join('GONE02', 'room:create', 'peer_host_1')

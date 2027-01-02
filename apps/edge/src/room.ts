@@ -86,13 +86,17 @@ export class RoomSignalingDO extends DurableObject {
 
   /** Peers that vanished without a goodbye would otherwise keep the host role or a seat. */
   private dropSilentPeers(except: WebSocket): void {
-    for (const { ws, info } of this.getPeers()) {
+    const silent = this.getPeers().filter(({ ws }) => {
       const seen = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime()
-      if (ws === except || seen === undefined || Date.now() - seen < SILENT_PEER_MS) continue
+      return ws !== except && seen !== undefined && Date.now() - seen >= SILENT_PEER_MS
+    })
+    if (silent.length === 0) return
+    // Remove all of them before electing, or the host role could pass to another silent peer.
+    for (const { ws } of silent) {
       ws.serializeAttachment(null)
       closeSafe(ws, 1001, 'silent')
-      this.handlePeerRemoved(info)
     }
+    this.settleRoom()
   }
 
   private allowMessage(ws: WebSocket): boolean {
@@ -171,9 +175,13 @@ export class RoomSignalingDO extends DurableObject {
   }
 
   private handlePeerRemoved(removed: PeerAttachment | null): void {
-    if (!removed) return
+    if (removed) this.settleRoom()
+  }
+
+  /** After any departure: a room with peers always has a host, and everyone gets the roster. */
+  private settleRoom(): void {
     const remaining = this.getPeers()
-    if (removed.isHost && remaining.length > 0 && !remaining.some((p) => p.info.isHost)) {
+    if (!remaining.some((p) => p.info.isHost)) {
       remaining.sort((a, b) => a.info.joinOrder - b.info.joinOrder)
       const promoted = remaining[0]
       if (promoted) {
