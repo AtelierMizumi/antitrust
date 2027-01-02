@@ -17,7 +17,7 @@ export function useTableInsets(inMatch: boolean): ViewInsets {
         : { top: 60, right: 4, bottom: Math.round(size.h * 0.58), left: 4 }
     }
     return wide
-      ? { top: 66, right: 130, bottom: 104, left: 130 }
-      : { top: 138, right: 4, bottom: 150, left: 4 }
+      ? { top: 62, right: 64, bottom: 104, left: 200 }
+      : { top: 124, right: 4, bottom: 150, left: 4 }
   }, [inMatch, size])
 }

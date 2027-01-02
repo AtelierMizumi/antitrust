@@ -44,6 +44,7 @@ export function deriveMoves(game: Game, player: PlayerId): Command[] {
     case 'manage':
       return [{ type: 'endTurn', player }]
     case 'auction':
+    case 'liveAuction':
       return []
     case 'trade':
       return pending.to === player

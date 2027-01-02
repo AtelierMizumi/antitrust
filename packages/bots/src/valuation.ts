@@ -1,6 +1,7 @@
 import {
   type Command,
   type Game,
+  LIVE_BID_STEPS,
   type Pending,
   type PlayerId,
   type TileIndex,
@@ -218,6 +219,45 @@ export function chooseBuyoutOrDecline(
   return { type: 'declineBuyout', player }
 }
 
+/** The most `player` would pay for a tile at auction. */
+function auctionLimit(
+  game: Game,
+  player: PlayerId,
+  tile: TileIndex,
+  difficulty: BotDifficulty,
+): { value: number; isCritical: boolean; limit: number } {
+  const cash = game.state.players[player]?.cash ?? 0
+  const value = evaluateTileValue(game, player, tile, difficulty)
+  const reserve = computeSafetyReserve(game, player, difficulty)
+  const { completesOwn, blocksOpp } = isStrategicPriority(game, player, tile)
+  const isCritical = completesOwn || blocksOpp
+  const auctionReserve =
+    isCritical && difficulty !== 'easy'
+      ? Math.round(expectedRentAhead(game, player) * (difficulty === 'hard' ? 0.15 : 0.35))
+      : Math.round(reserve * (difficulty === 'easy' ? 0.9 : 0.55))
+  const valuationCap = Math.floor(
+    value * (isCritical && difficulty === 'hard' ? 1.0 : PROFILES[difficulty].auctionAggression),
+  )
+  const limit = Math.min(cash, Math.max(0, Math.min(cash - auctionReserve, valuationCap)))
+  return { value, isCritical, limit }
+}
+
+/** One raise on the live floor: big jumps while the price is low, small ones near the limit. */
+export function chooseLiveBid(
+  game: Game,
+  player: PlayerId,
+  auction: Extract<Pending, { kind: 'liveAuction' }>,
+  difficulty: BotDifficulty,
+): Command {
+  const room = auctionLimit(game, player, auction.tile, difficulty).limit - auction.highBid
+  const [small, medium, large] = LIVE_BID_STEPS
+  if (room < small) return { type: 'pass', player }
+  // Hard bots give less away; leaping is for when it still leaves plenty of room.
+  const leap = difficulty === 'hard' ? large * 3 : large * 1.6
+  const step = room >= leap ? large : room >= medium ? medium : small
+  return { type: 'bid', player, amount: auction.highBid + step }
+}
+
 export function chooseAuctionBid(
   game: Game,
   player: PlayerId,
@@ -228,10 +268,11 @@ export function chooseAuctionBid(
   if (!p || p.cash < auction.minBid) return { type: 'pass', player }
 
   const profile = PROFILES[difficulty]
-  const value = evaluateTileValue(game, player, auction.tile, difficulty)
-  const reserve = computeSafetyReserve(game, player, difficulty)
-  const { completesOwn, blocksOpp } = isStrategicPriority(game, player, auction.tile)
-  const isCritical = completesOwn || blocksOpp
+  const {
+    value,
+    isCritical,
+    limit: maxWilling,
+  } = auctionLimit(game, player, auction.tile, difficulty)
 
   const otherEligible = auction.eligible
     .filter((id) => id !== player)
@@ -244,17 +285,6 @@ export function chooseAuctionBid(
   if (otherEligible.length === 0) {
     return { type: 'bid', player, amount: auction.minBid }
   }
-
-  const auctionReserve =
-    isCritical && difficulty !== 'easy'
-      ? Math.round(expectedRentAhead(game, player) * (difficulty === 'hard' ? 0.15 : 0.35))
-      : Math.round(reserve * (difficulty === 'easy' ? 0.9 : 0.55))
-
-  const spendable = p.cash - auctionReserve
-  const valuationCap = Math.floor(
-    value * (isCritical && difficulty === 'hard' ? 1.0 : profile.auctionAggression),
-  )
-  const maxWilling = Math.min(p.cash, Math.max(0, Math.min(spendable, valuationCap)))
 
   if (maxWilling < auction.minBid) {
     return { type: 'pass', player }
@@ -725,23 +755,28 @@ export function chooseTradeResponse(
   // Smart counter-offer on near-miss trades when our monopoly stays intact and chain is short.
   const proposer = game.state.players[trade.from]
   const turnTrades = game.state.turnTrades ?? 0
+  // When the bot opened the talks it owes one real answer to a counter-offer: its best price.
+  const ownTalks = game.state.turn.player === player
   if (
     difficulty !== 'easy' &&
     brokenMonopolies === 0 &&
-    turnTrades < 2 &&
+    turnTrades < (ownTalks ? 3 : 2) &&
     proposer?.status === 'active' &&
-    receivedValue >= givenValue * 0.62
+    receivedValue >= givenValue * (ownTalks ? 0.3 : 0.62)
   ) {
     const rawGap = Math.ceil(givenValue * acceptMultiplier - receivedValue)
     const roundedGap = Math.max(10, Math.ceil(rawGap / 10) * 10)
-    const nextRequestCash = trade.offer.cash + roundedGap
-    if (nextRequestCash <= proposer.cash && roundedGap <= Math.round(givenValue * 0.65)) {
+    // Close the gap by paying less first, and ask for more only for what is left.
+    const payLess = Math.min(roundedGap, trade.request.cash)
+    const nextRequestCash = trade.offer.cash + roundedGap - payLess
+    const sensible = roundedGap <= Math.round(givenValue * (ownTalks ? 0.7 : 0.65))
+    if (nextRequestCash <= proposer.cash && sensible) {
       return {
         type: 'counterTrade',
         player,
         tradeId: trade.id,
         offer: {
-          cash: trade.request.cash,
+          cash: trade.request.cash - payLess,
           tiles: [...trade.request.tiles],
           jailCards: trade.request.jailCards,
         },
@@ -757,9 +792,14 @@ export function chooseTradeResponse(
   return { type: 'rejectTrade', player, tradeId: trade.id }
 }
 
+const MAX_REFUSALS = 2
+const RETRY_AFTER_ROUNDS = 4
+const RETRY_SWEETENER = 1.3
+
 /**
  * Looks for one fair, strictly legal trade proposal that completes a color
- * group for `player`. Capped by `state.turnTrades === 0` to prevent spam.
+ * group for `player`. At most one per turn, and a refusal is remembered: the bot
+ * comes back once, rounds later and with a better price, then drops the matter.
  */
 export function chooseTradeProposal(
   game: Game,
@@ -776,6 +816,9 @@ export function chooseTradeProposal(
   const reserve = computeSafetyReserve(game, player, difficulty)
   const maxSpend = bot.cash - Math.round(reserve * 0.55)
   const myTradable = new Set(tradableTiles(game, player))
+  const turn = game.state.turn.index
+  const cooldown =
+    RETRY_AFTER_ROUNDS * game.state.players.filter((p) => p.status === 'active').length
 
   for (const [groupId, meta] of Object.entries(game.board.groups)) {
     if (meta.type !== 'property') continue
@@ -798,12 +841,20 @@ export function chooseTradeProposal(
     const target = game.state.players[targetId]
     if (target?.status !== 'active') continue
 
+    const refusal = game.state.refusedTrades?.find(
+      (r) => r.from === player && r.to === targetId && r.tile === missing,
+    )
+    if (refusal && (refusal.times >= MAX_REFUSALS || turn - refusal.turn < cooldown)) continue
+
     const targetTradable = new Set(tradableTiles(game, targetId))
     if (!targetTradable.has(missing)) continue
 
     const targetVal = evaluateTileValue(game, targetId, missing, difficulty)
     const offerCashRaw = Math.round((targetVal * (difficulty === 'hard' ? 1.1 : 1.2)) / 10) * 10
-    const offerCash = Math.max(10, offerCashRaw)
+    const offerCash = Math.max(
+      10,
+      refusal ? Math.round((offerCashRaw * RETRY_SWEETENER) / 10) * 10 : offerCashRaw,
+    )
 
     // Prefer a spare tradable tile that does not break our own monopoly, balanced with cash if needed.
     const spareTile = [...myTradable].find((idx) => {

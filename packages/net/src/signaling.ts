@@ -6,6 +6,10 @@ import {
   type SignalData,
 } from './protocol'
 
+/** Plain text, not an envelope: the room server answers it without waking up. */
+export const KEEPALIVE_PING = 'ping'
+export const KEEPALIVE_PONG = 'pong'
+
 /** Minimal WebSocket-shaped interface so signaling is easy to mock in tests. */
 export interface SocketLike {
   send(data: string): void
@@ -26,6 +30,7 @@ export class SignalingClient {
     private readonly options: SignalingClientOptions,
   ) {
     this.socket.onMessage((raw) => {
+      if (raw === KEEPALIVE_PONG) return
       try {
         this.options.onMessage(decodeMessage(raw))
       } catch (err) {
@@ -39,6 +44,10 @@ export class SignalingClient {
 
   send(message: Message): void {
     this.socket.send(encodeMessage(message))
+  }
+
+  keepAlive(): void {
+    this.socket.send(KEEPALIVE_PING)
   }
 
   createRoom(name: string, peerId: string, secret?: string): void {

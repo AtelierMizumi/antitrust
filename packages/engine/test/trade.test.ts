@@ -472,4 +472,34 @@ describe('player-to-player trading', () => {
       expect(accepted.game.state.pending[0].player).toBe(0)
     }
   })
+
+  it('remembers which tiles were refused, once per turn, without touching the input state', () => {
+    const start = setupManageGame()
+    const tile = findRailIndex()
+    start.state.tiles[tile] = { owner: 1, mortgaged: false, houses: 0 }
+    const ask = (game: Game) =>
+      apply(game, {
+        type: 'proposeTrade',
+        player: 0,
+        to: 1,
+        offer: { ...EMPTY_BUNDLE, cash: 50 },
+        request: { ...EMPTY_BUNDLE, tiles: [tile] },
+      }).game
+    const reject = (game: Game) => {
+      const tradeId = game.state.pending[0]?.id ?? -1
+      return apply(game, { type: 'rejectTrade', player: 1, tradeId }).game
+    }
+
+    const once = reject(ask(start))
+    const twice = reject(ask(once))
+    expect(start.state.refusedTrades).toBeUndefined()
+    expect(once.state.refusedTrades).toEqual([{ from: 0, to: 1, tile, turn: 1, times: 1 }])
+    expect(twice.state.refusedTrades).toEqual(once.state.refusedTrades)
+
+    const nextTurn = clone(twice)
+    nextTurn.state.turn.index = 4
+    expect(reject(ask(nextTurn)).state.refusedTrades).toEqual([
+      { from: 0, to: 1, tile, turn: 4, times: 2 },
+    ])
+  })
 })

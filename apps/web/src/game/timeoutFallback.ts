@@ -53,6 +53,7 @@ export function timeoutCommandFor(game: Game, player: PlayerId): Command | null 
         ? { type: 'rejectTrade', player, tradeId: pend.id }
         : { type: 'cancelTrade', player, tradeId: pend.id }
     case 'auction':
+    case 'liveAuction':
       return { type: 'pass', player }
   }
 }

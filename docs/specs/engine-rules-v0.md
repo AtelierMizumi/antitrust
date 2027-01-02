@@ -67,11 +67,23 @@ A player who cannot pay in full gets a pending `debt` (amount and creditor) inst
 
 ## Auction
 
-Auctions are sealed bids so the result is deterministic without a clock.
+`settings.auctionStyle` picks the kind. The engine holds no clock in either.
+
+### Sealed (`sealed`, default)
 
 - Every active player may answer once: `bid` (integer, at least `minBid`, at most their cash) or `pass`.
 - When everyone has answered, the highest bid wins; ties go to the lowest player id. All passes leave the tile unowned.
 - The turn then continues for the player who declined.
+
+### Live (`live`)
+
+Pending `liveAuction` holds `highBid` (starts at 0), `leader` and `out`. Every active player with at least 2 in cash is eligible.
+
+- **`bid`** names the full price, not the raise: an integer at least `highBid + 2` and at most the bidder's cash. A bid sent at a slightly stale price still counts if it beats the current one, and nobody ever pays more than the price they saw. The leader cannot outbid themselves. Clients offer only raises of 2, 10 and 100 (`LIVE_BID_STEPS`).
+- **`pass`** leaves this auction for good. The leader cannot pass.
+- **`hammer`** closes the auction at `amount`, and is refused unless `amount` equals `highBid`, so a bid that arrived first always wins over the clock. Only the host (or the offline client) sends it, after `settings.auctionSeconds` without a new bid plus 0.7 s for network delay. `HostSession` refuses it from guests.
+- When nobody is left who can outbid the leader, the auction closes at once.
+- No bids leave the tile unowned. The turn then continues as above.
 
 ## Jail
 

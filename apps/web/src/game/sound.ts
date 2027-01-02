@@ -26,7 +26,10 @@ const PRIORITY: readonly SoundEffect[] = [
   'cash',
 ]
 
-export function soundForEvents(events: readonly GameEvent[]): SoundEffect | null {
+export function soundForEvents(
+  events: readonly GameEvent[],
+  auctionStyle: 'sealed' | 'live' = 'sealed',
+): SoundEffect | null {
   const found = new Set<SoundEffect>()
   for (const ev of events) {
     switch (ev.type) {
@@ -82,9 +85,9 @@ export function soundForEvents(events: readonly GameEvent[]): SoundEffect | null
       case 'debt':
         found.add('debt')
         break
-      // Sealed auction: a bid and a pass must sound the same.
+      // Sealed auction: a bid and a pass must sound the same. On the live floor leaving is silent.
       case 'bid':
-        found.add('bid')
+        if (ev.amount !== 'pass' || auctionStyle === 'sealed') found.add('bid')
         break
       case 'tradeRejected':
       case 'tradeCancelled':

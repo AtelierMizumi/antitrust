@@ -43,6 +43,8 @@ export class IllegalMoveError extends Error {
 }
 
 const MIN_AUCTION_BID = 1
+/** The only raises a live auction offers; the smallest is also the least a bid must add. */
+export const LIVE_BID_STEPS = [2, 10, 100] as const
 
 const PALETTE: readonly string[] = [
   '#ef4444',
@@ -1165,6 +1167,18 @@ function finalizeAuction(
     }
   }
 
+  settleAuction(board, state, events, auction, winner, best)
+}
+
+/** Takes the auction off the table, hands the tile to the winner and resumes the turn. */
+function settleAuction(
+  board: Board,
+  state: GameState,
+  events: GameEvent[],
+  auction: { id: number; tile: TileIndex },
+  winner: PlayerId | null,
+  best: number,
+): void {
   state.pending = state.pending.filter((pend) => pend.id !== auction.id)
 
   if (winner !== null) {
@@ -1277,11 +1291,58 @@ function cloneTradeBundle(bundle: TradeBundle): TradeBundle {
   }
 }
 
+type LiveAuction = Extract<Pending, { kind: 'liveAuction' }>
+
 function findAuction(state: GameState): Extract<Pending, { kind: 'auction' }> | null {
   for (const p of state.pending) {
     if (p.kind === 'auction') return p
   }
   return null
+}
+
+function findLiveAuction(state: GameState): LiveAuction | null {
+  for (const p of state.pending) {
+    if (p.kind === 'liveAuction') return p
+  }
+  return null
+}
+
+function canOutbid(state: GameState, auction: LiveAuction, id: PlayerId): boolean {
+  const p = state.players[id]
+  return (
+    auction.eligible.includes(id) &&
+    !auction.out.includes(id) &&
+    auction.leader !== id &&
+    p?.status === 'active' &&
+    p.cash >= auction.highBid + LIVE_BID_STEPS[0]
+  )
+}
+
+/** With nobody left to outbid the leader there is nothing to count down for. */
+function closeIfUncontested(
+  board: Board,
+  state: GameState,
+  events: GameEvent[],
+  auction: LiveAuction,
+): void {
+  if (auction.eligible.some((id) => canOutbid(state, auction, id))) return
+  settleAuction(board, state, events, auction, auction.leader, auction.highBid)
+}
+
+/** Turning an offer down and answering it with other terms both refuse the price on the table. */
+function rememberRefusal(state: GameState, trade: Extract<Pending, { kind: 'trade' }>): void {
+  const refused = state.refusedTrades ?? []
+  state.refusedTrades = refused
+  const turn = state.turn.index
+  for (const tile of trade.request.tiles) {
+    const known = refused.find((r) => r.from === trade.from && r.to === trade.to && r.tile === tile)
+    if (!known) {
+      refused.push({ from: trade.from, to: trade.to, tile, turn, times: 1 })
+    } else if (known.turn !== turn) {
+      known.turn = turn
+      known.times += 1
+    }
+  }
 }
 
 function findPlayerPending(state: GameState, player: PlayerId): Pending | null {
@@ -1568,9 +1629,26 @@ export function apply(game: Game, command: Command): Step {
         throw new IllegalMoveError('no buy decision to decline', command)
       }
       if (state.settings.auction) {
+        const live = state.settings.auctionStyle === 'live'
+        const entry = live ? LIVE_BID_STEPS[0] : MIN_AUCTION_BID
         const eligible = activePlayers(state)
-          .filter((p) => p.cash >= MIN_AUCTION_BID)
+          .filter((p) => p.cash >= entry)
           .map((p) => p.id)
+        if (eligible.length > 0 && live) {
+          state.pending = [
+            {
+              id: nextPendingId(state),
+              kind: 'liveAuction',
+              tile: pend.tile,
+              eligible,
+              highBid: 0,
+              leader: null,
+              out: [],
+            },
+          ]
+          events.push({ type: 'auctionStarted', tile: pend.tile, eligible })
+          break
+        }
         if (eligible.length > 0) {
           state.pending = [
             {
@@ -1651,6 +1729,25 @@ export function apply(game: Game, command: Command): Step {
     }
 
     case 'bid': {
+      const floor = findLiveAuction(state)
+      if (floor) {
+        if (!canOutbid(state, floor, command.player)) {
+          throw new IllegalMoveError('player cannot bid now', command)
+        }
+        // Bids name the full price the bidder saw, so a race never costs more than they agreed to.
+        if (
+          !Number.isInteger(command.amount) ||
+          command.amount < floor.highBid + LIVE_BID_STEPS[0] ||
+          command.amount > player.cash
+        ) {
+          throw new IllegalMoveError('bid amount out of range', command)
+        }
+        floor.highBid = command.amount
+        floor.leader = command.player
+        events.push({ type: 'bid', player: command.player, amount: command.amount })
+        closeIfUncontested(board, state, events, floor)
+        break
+      }
       const auction = findAuction(state)
       if (!auction) throw new IllegalMoveError('no active auction', command)
       if (!auction.eligible.includes(command.player)) {
@@ -1674,7 +1771,31 @@ export function apply(game: Game, command: Command): Step {
       break
     }
 
+    case 'hammer': {
+      const floor = findLiveAuction(state)
+      if (!floor) throw new IllegalMoveError('no live auction', command)
+      if (command.amount !== floor.highBid) {
+        throw new IllegalMoveError('a newer bid is on the table', command)
+      }
+      settleAuction(board, state, events, floor, floor.leader, floor.highBid)
+      break
+    }
+
     case 'pass': {
+      const floor = findLiveAuction(state)
+      if (floor) {
+        if (
+          !floor.eligible.includes(command.player) ||
+          floor.out.includes(command.player) ||
+          floor.leader === command.player
+        ) {
+          throw new IllegalMoveError('player cannot pass now', command)
+        }
+        floor.out.push(command.player)
+        events.push({ type: 'bid', player: command.player, amount: 'pass' })
+        closeIfUncontested(board, state, events, floor)
+        break
+      }
       const auction = findAuction(state)
       if (!auction) throw new IllegalMoveError('no active auction', command)
       if (!auction.eligible.includes(command.player)) {
@@ -1979,6 +2100,7 @@ export function apply(game: Game, command: Command): Step {
       if (command.player !== trade.to) {
         throw new IllegalMoveError('only the recipient may reject a trade', command)
       }
+      rememberRefusal(state, trade)
       events.push({
         type: 'tradeRejected',
         tradeId: trade.id,
@@ -2024,6 +2146,7 @@ export function apply(game: Game, command: Command): Step {
 
       const offer = cloneTradeBundle(command.offer)
       const request = cloneTradeBundle(command.request)
+      rememberRefusal(state, trade)
       const newTradeId = nextPendingId(state)
       state.turnTrades = (state.turnTrades ?? 0) + 1
       state.pending = [
@@ -2070,6 +2193,17 @@ export function legalMoves(game: Game, player: PlayerId): Command[] {
       moves.unshift({ type: 'bid', player, amount: auction.minBid })
     }
     return moves
+  }
+
+  const floor = findLiveAuction(state)
+  if (floor) {
+    if (!canOutbid(state, floor, player)) return []
+    return [
+      ...LIVE_BID_STEPS.map((step) => floor.highBid + step)
+        .filter((amount) => amount <= p.cash)
+        .map((amount): Command => ({ type: 'bid', player, amount })),
+      { type: 'pass', player },
+    ]
   }
 
   const trade = findTrade(state)
@@ -2157,6 +2291,7 @@ export function legalMoves(game: Game, player: PlayerId): Command[] {
       return moves
     }
     case 'auction':
+    case 'liveAuction':
     case 'trade':
       return []
   }

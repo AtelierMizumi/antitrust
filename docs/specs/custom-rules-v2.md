@@ -19,6 +19,8 @@ All new fields carry Zod `.default(...)` values matching classic rules so legacy
 | `monopolyWinCount`       | `0..8`                 | `0`          | When `> 0`, completing this many full `property` color groups immediately ends the match with `gameEnded.reason = 'monopolyWin'`. Rails and utilities do not count.                                          |
 | `bankruptcyAssets`       | `'creditor' \| 'bank'` | `'creditor'` | Controls where a bankrupt player's tiles go when owing another player. Cash and jail cards still transfer to the creditor; when `'bank'`, tiles reset to unowned, unmortgaged, 0 houses.                     |
 | `snakeEyesBonus`         | `money`                | `0`          | Cash paid by the bank (`CashReason = 'bonus'`) whenever a player rolls `1 + 1`, except when jailed for speeding on the third consecutive double (`tripleDoublesToJail`).                                     |
+| `auctionStyle`           | `'sealed' \| 'live'`   | `'sealed'`   | One hidden bid each, or open bidding where every bid restarts the countdown.                                                                                                                                 |
+| `auctionSeconds`         | `number` (3–30)        | `8`          | Live auctions: seconds without a new bid before the sale.                                                                                                                                                    |
 | `firstLapNoBuy`          | `boolean`              | `false`      | Players with `laps === 0` cannot buy or trigger auctions on unowned tiles.                                                                                                                                   |
 | `tripleDoublesToJail`    | `boolean`              | `true`       | When `false`, rolling three consecutive doubles does not send the player to jail.                                                                                                                            |
 | `maxJailTurns`           | `1..5`                 | `3`          | Maximum failed roll attempts in jail before the jail fine and move are forced.                                                                                                                               |
@@ -51,6 +53,17 @@ Without bumping `PROTOCOL_VERSION` (`1`), `lobby:activity` carries live rule and
 - `{ kind: 'rules', modeId, boardId?, settings, ts }` — broadcast by the host whenever board, mode preset, or any setting changes in the lobby. Rules messages from non-host peers are ignored by the host.
 - `{ kind: 'sync', readyPeers, diceScores, modeId?, boardId?, settings?, ts }` — sent by the host when a new peer opens its DataChannel in the lobby, ensuring newly joined guests immediately see the active board and rules.
 - `{ kind: 'rematchVote', fromPeerId, fromName, ts }` — relayed and stamped by `HostSession` during a match so online guests can signal readiness for an instant rematch on the post-game podium.
+
+## Turn Clock and Dropped Players
+
+`turnTimerSeconds` limits a whole turn, not one decision. The engine knows nothing about time: the host (or the only screen of a local match) keeps one clock in `apps/web/src/game/tableClock.ts` and sends it to everyone as `clock` (`{ clock, paused, away }`, durations only). Guests display it and keep the last copy, so a promoted host continues it.
+
+- **Refill**: a new turn, or the extra roll after doubles. Building, mortgaging and trading do not refill it. A player answering a trade has their own budget; the turn owner's is held meanwhile, as it is during live auctions and bot moves. A sealed auction has one budget for everybody. Trade answers and sealed bids get at most 30 s, since they hold up the others.
+- **Time out**: 0.7 s after zero the host plays the safe default (`timeoutCommandFor`), step by step, until the turn is over.
+- **More time**: a player may add 30 s to their own clock three times per match. Others may give 30 s to whoever is on the clock, twice per turn. Guests send `clock:request` with no content; the host works out who asked and whether it is allowed.
+- **Absent at the table**: after two turns in a row ran out, that player's turns last 10 s until they move in time again.
+- **Dropped connection**: the seat shows a 25 s countdown, then a bot plays until the player returns. The clock keeps running; on return during their own turn the player gets at least 15 s, once per turn. A reloaded tab rejoins its seat by itself. Leaving on purpose (`room:leave` over the data channel) or being kicked brings the bot in at once.
+- **New rooms** start with a 90 s limit when the chosen rules have none. The host can turn it off.
 
 ## Multi-Board Catalog
 

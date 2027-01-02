@@ -109,6 +109,15 @@ const PendingSchema = z.discriminatedUnion('kind', [
     eligible: z.array(PlayerIdSchema),
     responses: z.record(z.string(), z.union([z.number().int(), z.literal('pass')])),
   }),
+  z.object({
+    id: z.number().int(),
+    kind: z.literal('liveAuction'),
+    tile: z.number().int().nonnegative(),
+    eligible: z.array(PlayerIdSchema),
+    highBid: z.number().int().nonnegative(),
+    leader: PlayerIdSchema.nullable(),
+    out: z.array(PlayerIdSchema),
+  }),
   z.object({ id: z.number().int(), kind: z.literal('manage'), player: PlayerIdSchema }),
   z.object({
     id: z.number().int(),
@@ -152,6 +161,17 @@ const RawGameStateSchema = z.looseObject({
     .object({ player: PlayerIdSchema, dice: z.tuple([z.number().int(), z.number().int()]) })
     .nullable(),
   turnTrades: z.number().int().nonnegative().optional(),
+  refusedTrades: z
+    .array(
+      z.object({
+        from: PlayerIdSchema,
+        to: PlayerIdSchema,
+        tile: z.number().int().nonnegative(),
+        turn: z.number().int().nonnegative(),
+        times: z.number().int().positive(),
+      }),
+    )
+    .optional(),
 }) satisfies z.ZodType<GameState>
 
 /** Loose validation keeps unknown keys at runtime while exposing the exact GameState type. */
@@ -166,6 +186,7 @@ export const CommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('declineBuyout'), player: PlayerIdSchema }),
   z.object({ type: z.literal('bid'), player: PlayerIdSchema, amount: z.number().int() }),
   z.object({ type: z.literal('pass'), player: PlayerIdSchema }),
+  z.object({ type: z.literal('hammer'), player: PlayerIdSchema, amount: z.number().int() }),
   z.object({ type: z.literal('payJailFine'), player: PlayerIdSchema }),
   z.object({ type: z.literal('useJailCard'), player: PlayerIdSchema }),
   z.object({
@@ -645,6 +666,41 @@ const HashReportSchema = envelope(
 /** Reserved for v1 host migration; never sent in v0. */
 const HostMigrationSchema = envelope('hostMigration', z.object({ newHostPeerId: PeerIdSchema }))
 
+const MsSchema = z.number().int().nonnegative()
+
+/** The decision clock kept by the host. Durations only, so screens need not agree on the time. */
+export const TableClockSchema = z.object({
+  turn: z.number().int().nonnegative(),
+  rollId: z.number().int(),
+  key: z.string().max(64),
+  kind: z.enum(['turn', 'reply', 'auction', 'hold']),
+  player: PlayerIdSchema.nullable(),
+  left: MsSchema,
+  limit: MsSchema,
+  held: MsSchema,
+  overdue: MsSchema,
+  seq: z.number().int().nonnegative(),
+  gifts: z.number().int().nonnegative(),
+  toppedUp: z.boolean(),
+  struck: z.boolean(),
+  used: z.record(z.string(), z.number().int().nonnegative()),
+  strikes: z.record(z.string(), z.number().int().nonnegative()),
+})
+export type TableClock = z.infer<typeof TableClockSchema>
+
+/** Host → all: the clock, and who dropped out with how long until a bot plays for them. */
+const ClockSchema = envelope(
+  'clock',
+  z.object({
+    clock: TableClockSchema.nullable(),
+    paused: z.boolean(),
+    away: z.array(z.object({ player: PlayerIdSchema, left: MsSchema })).max(30),
+  }),
+)
+
+/** Peer → host: more time for whoever is on the clock. The host decides if and how much. */
+const ClockRequestSchema = envelope('clock:request', z.object({}))
+
 const PingSchema = envelope('ping', z.object({ ts: z.number() }))
 const PongSchema = envelope('pong', z.object({ ts: z.number() }))
 
@@ -671,6 +727,8 @@ export const MessageSchema = z.discriminatedUnion('type', [
   HashReportSchema,
   HostMigrationSchema,
   LobbyActivitySchema,
+  ClockSchema,
+  ClockRequestSchema,
   PingSchema,
   PongSchema,
   ErrorSchema,
@@ -691,6 +749,7 @@ export type CommandAcceptedPayload = z.infer<typeof CommandAcceptedSchema>['payl
 export type HashCheckPayload = z.infer<typeof HashCheckSchema>['payload']
 export type HashReportPayload = z.infer<typeof HashReportSchema>['payload']
 export type HostMigrationPayload = z.infer<typeof HostMigrationSchema>['payload']
+export type ClockPayload = z.infer<typeof ClockSchema>['payload']
 export type PingPayload = z.infer<typeof PingSchema>['payload']
 export type PongPayload = z.infer<typeof PongSchema>['payload']
 export type ErrorPayload = z.infer<typeof ErrorSchema>['payload']

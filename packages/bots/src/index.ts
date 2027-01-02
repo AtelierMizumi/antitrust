@@ -15,6 +15,7 @@ import {
   chooseBuyoutOrDecline,
   chooseDebtAction,
   chooseJailAction,
+  chooseLiveBid,
   chooseManageAction,
   chooseTradeProposal,
   chooseTradeResponse,
@@ -90,6 +91,10 @@ function isLegalChoice(
   cmd: Command,
   legal: readonly Command[],
 ): boolean {
+  if (cmd.type === 'bid' && game.state.pending.some((p) => p.kind === 'liveAuction')) {
+    return legal.some((m) => m.type === 'bid' && m.amount === cmd.amount)
+  }
+
   if (cmd.type === 'bid') {
     const auction = findOpenAuction(game, player)
     const p = game.state.players[player]
@@ -139,7 +144,11 @@ export function botCommand(
   const auction = findOpenAuction(game, player)
   let choice: Command | null = null
 
-  if (auction) {
+  const floor = game.state.pending.find((p) => p.kind === 'liveAuction')
+
+  if (floor) {
+    choice = chooseLiveBid(game, player, floor, difficulty)
+  } else if (auction) {
     choice = chooseAuctionBid(game, player, auction, difficulty)
   } else {
     const pend = findPlayerPending(game, player)
@@ -168,6 +177,7 @@ export function botCommand(
         choice = chooseTradeResponse(game, player, pend, difficulty)
         break
       case 'auction':
+      case 'liveAuction':
         choice = null
         break
     }

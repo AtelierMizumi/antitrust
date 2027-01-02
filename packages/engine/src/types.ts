@@ -67,6 +67,17 @@ export type Pending =
       eligible: PlayerId[]
       responses: Partial<Record<PlayerId, number | 'pass'>>
     }
+  | {
+      id: number
+      kind: 'liveAuction'
+      tile: TileIndex
+      eligible: PlayerId[]
+      /** 0 until someone bids. */
+      highBid: number
+      leader: PlayerId | null
+      /** Bidders who gave up on this tile. */
+      out: PlayerId[]
+    }
   | { id: number; kind: 'manage'; player: PlayerId }
   | {
       id: number
@@ -115,6 +126,20 @@ export interface GameState {
   lastRoll: { player: PlayerId; dice: [number, number] } | null
   /** Count of trade proposals/counter-offers made during the current turn (resets on advanceTurn). */
   turnTrades?: number
+  /** Tiles someone asked for and did not get, so bots can stop asking. Absent until a refusal. */
+  refusedTrades?: RefusedTrade[]
+}
+
+export interface RefusedTrade {
+  /** Who asked. */
+  from: PlayerId
+  /** Who kept the tile. */
+  to: PlayerId
+  tile: TileIndex
+  /** `turn.index` of the latest refusal. */
+  turn: number
+  /** Number of turns in which this was refused. */
+  times: number
 }
 
 export type Command =
@@ -125,6 +150,11 @@ export type Command =
   | { type: 'declineBuyout'; player: PlayerId }
   | { type: 'bid'; player: PlayerId; amount: number }
   | { type: 'pass'; player: PlayerId }
+  /**
+   * Closes a live auction. Only the clock keeper (host) sends it; `amount` is the high bid it
+   * counted down on, so a bid that got in first voids the hammer.
+   */
+  | { type: 'hammer'; player: PlayerId; amount: number }
   | { type: 'payJailFine'; player: PlayerId }
   | { type: 'useJailCard'; player: PlayerId }
   | { type: 'build'; player: PlayerId; tile: TileIndex }

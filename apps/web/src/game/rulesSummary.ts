@@ -9,6 +9,8 @@ const COMPARED_KEYS: readonly (keyof Settings)[] = [
   'doubleRentOnFullSet',
   'evenBuild',
   'auction',
+  'auctionStyle',
+  'auctionSeconds',
   'jailFine',
   'turnLimit',
   'bankruptciesToEnd',

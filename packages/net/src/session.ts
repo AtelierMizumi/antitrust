@@ -198,6 +198,18 @@ export class HostSession {
           )
           return
         }
+        // Time is kept by the host alone; a guest's clock must not end an auction.
+        if (message.payload.command.type === 'hammer') {
+          this.transport.send(
+            peerId,
+            makeMessage('error', {
+              code: 'forbidden',
+              message: 'only the host closes an auction',
+              fatal: false,
+            }),
+          )
+          return
+        }
         try {
           this.submitLocalCommand(message.payload.command)
         } catch (err) {

@@ -1,6 +1,7 @@
 import type { Card, Settings } from '@antitrust/content'
 import { classicBoard, classicMode } from '@antitrust/content'
-import type { Command, Game, GameEvent, PlayerId, TileIndex } from '@antitrust/engine'
+import type { Command, Game, GameEvent, PlayerId, Step, TileIndex } from '@antitrust/engine'
+import { IllegalMoveError } from '@antitrust/engine'
 import type { LobbyActivityPayload, LobbyEmoteKind, WarmupScore } from '@antitrust/net'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActionBar } from './components/ActionBar'
@@ -8,9 +9,13 @@ import { ActiveRulesModal } from './components/ActiveRulesModal'
 import type { MoveAnimation } from './components/Board'
 import { CardPeelModal } from './components/CardPeelModal'
 import { ChatDrawer, type ChatEntry } from './components/ChatDrawer'
+import { ConnectionNotice, isCutOff } from './components/ConnectionNotice'
 import { DeedPopover } from './components/DeedPopover'
+import { GameMenu } from './components/GameMenu'
+import { GraphicsNotice, type GraphicsReason } from './components/GraphicsNotice'
 import { HistoryDrawer } from './components/HistoryDrawer'
 import { LandingDeed } from './components/LandingDeed'
+import { LiveAuctionFloor, type LiveSale, SALE_HOLD_MS } from './components/LiveAuctionFloor'
 import { Lobby, type LobbyMode } from './components/Lobby'
 import type { SeatEmoteBurst, WarmupRollSnapshot } from './components/LobbyLounge'
 import {
@@ -22,11 +27,12 @@ import {
   ManageModal,
   PlayerAssetsModal,
 } from './components/Modals'
-import { SceneSwitcher } from './components/SceneSwitcher'
 import { PawnSvg, UiIcon, type UiIconName } from './components/SvgIcons'
-import { TableSeats } from './components/TableSeats'
+import { type SeatPresence, TableSeats } from './components/TableSeats'
 import { TradeComposeModal, TradeIncomingModal } from './components/TradeModal'
+import { TurnClockPill } from './components/TurnClockPill'
 import { usePresence } from './components/usePresence'
+import { useTableClock } from './components/useTableClock'
 import { useTableInsets } from './components/useTableInsets'
 import { AmbienceController } from './game/ambience'
 import { type CashDelta, extractCashDeltas } from './game/cashDeltas'
@@ -41,6 +47,14 @@ import { type EnvironmentId, loadSavedEnvironment, saveEnvironment } from './gam
 import { auctionResponses, type LogEntry, renderBidReveal, renderEvent } from './game/eventText'
 import { copyInvite } from './game/invite'
 import {
+  auctionClockKey,
+  HAMMER_GRACE_MS,
+  hammerFor,
+  type LiveAuction,
+  openLiveAuction,
+  planBotBid,
+} from './game/liveAuction'
+import {
   pickBotChatReply,
   pickBotInteractReply,
   recordDiceRoll,
@@ -49,7 +63,14 @@ import {
 import { applyCommand, botMove, movesFor, startLocalGame } from './game/localGame'
 import { createMatchStats, type MatchStats, recordMatchEvents } from './game/matchStats'
 import { formatMoney } from './game/money'
-import { P2pRoomClient, type P2pRoomSnapshot, parseRoomCodeFromSearch } from './game/p2pRoom'
+import {
+  forgetSeat,
+  P2pRoomClient,
+  type P2pRoomSnapshot,
+  parseRoomCodeFromSearch,
+  rememberSeat,
+  savedSeatName,
+} from './game/p2pRoom'
 import { previewGame } from './game/previewGame'
 import {
   extractReactions,
@@ -59,8 +80,6 @@ import {
 } from './game/reactions'
 import { countCustomizedRules } from './game/rulesSummary'
 import { playSound, soundForEvents } from './game/sound'
-import { timeoutCommandFor } from './game/timeoutFallback'
-import { armTurnClock, type TurnClock, tickTurnClock } from './game/turnClock'
 import type { BotDifficulty, Seat } from './game/types'
 import { type Lang, nextLang, pickText, t } from './i18n'
 import type { DiceRollInput } from './scene/TabletopEngine'
@@ -98,6 +117,9 @@ const DEFAULT_SEATS: Seat[] = [
   { kind: 'bot', name: 'Bot 3', difficulty: 'normal', token: 'ship', color: '#15803D' },
 ]
 
+/** Turn limit for a new room whose rules have none. */
+const ROOM_TURN_SECONDS = 90
+
 export function App() {
   const initialRoomCode = useMemo(() => parseRoomCodeFromSearch(window.location.search), [])
   const [lang, setLang] = useState<Lang>('vi')
@@ -123,7 +145,8 @@ export function App() {
   const [migrationNotice, setMigrationNotice] = useState<string | null>(null)
   const [reactions, setReactions] = useState<SeatReaction[]>([])
   const [cashDeltas, setCashDeltas] = useState<CashDelta[]>([])
-  const [turnSecondsLeft, setTurnSecondsLeft] = useState<number | null>(null)
+  const bannerSeq = useRef(0)
+  const tableClockRef = useRef<ReturnType<typeof useTableClock> | null>(null)
   const [chatMessages, setChatMessages] = useState<ChatEntry[]>([])
   const [chatUnread, setChatUnread] = useState(0)
   const [chatOpen, setChatOpen] = useState(false)
@@ -146,6 +169,7 @@ export function App() {
   const [selectedTile, setSelectedTile] = useState<TileIndex | null>(null)
   const [activeCard, setActiveCard] = useState<Card | null>(null)
   const [auctionSummary, setAuctionSummary] = useState<AuctionSummary | null>(null)
+  const [liveSale, setLiveSale] = useState<LiveSale | null>(null)
   const [inspectedPlayer, setInspectedPlayer] = useState<PlayerId | null>(null)
   const logSeq = useRef(0)
   const chatSeq = useRef(0)
@@ -432,12 +456,12 @@ export function App() {
     setReactions([])
     setCashDeltas([])
     setEndReason('lastStanding')
-    setTurnSecondsLeft(null)
     setLastMoved(null)
     setDiceRoll(null)
     setRollChargePower(0)
     setActiveCard(null)
     setAuctionSummary(null)
+    setLiveSale(null)
     setInspectedPlayer(null)
     setManageOpen(false)
     setTradeOpen(false)
@@ -448,9 +472,11 @@ export function App() {
   }, [])
 
   const flatBoard = useRef(false)
-  const handleFlatBoard = useCallback(() => {
-    flatBoard.current = true
+  const handleFlatBoard = useCallback((flat: boolean) => {
+    flatBoard.current = flat
   }, [])
+  const [graphicsNotice, setGraphicsNotice] = useState<GraphicsReason | null>(null)
+  const [force3d, setForce3d] = useState(false)
 
   const emitEventSlice = useCallback(
     (prevGame: Game, nextGame: Game, sliceEvents: GameEvent[], opts?: { skipSfx?: boolean }) => {
@@ -508,6 +534,16 @@ export function App() {
           setEndReason(ev.reason)
         }
         if (ev.type === 'auctionEnded') {
+          const floor = openLiveAuction(prevGame)
+          if (floor) {
+            const won = sliceEvents.find((e2) => e2.type === 'auctionWon')
+            const price = won?.type === 'auctionWon' ? won.amount : 0
+            setLiveSale({
+              auction: { ...floor, highBid: price, leader: ev.winner },
+              winner: ev.winner,
+              price,
+            })
+          }
           if (reveal) {
             const wonEv = sliceEvents.find((e2) => e2.type === 'auctionWon')
             logSeq.current += 1
@@ -527,7 +563,7 @@ export function App() {
         const heard = flatBoard.current
           ? sliceEvents
           : sliceEvents.filter((e) => e.type !== 'jailed' && e.type !== 'jailReleased')
-        const sfx = soundForEvents(heard)
+        const sfx = soundForEvents(heard, nextGame.state.settings.auctionStyle)
         if (sfx) playSound(sfx, mutedRef.current)
       }
     },
@@ -711,6 +747,10 @@ export function App() {
       onSnapshot: (snap) => {
         isHostRef.current = snap.isHost
         setP2pSnap(snap)
+        // Refused for good (kicked, closed, opened elsewhere): a reload must not try again.
+        if (snap.status === 'error' && snap.errorCode !== 'reconnect_failed') {
+          forgetSeat(snap.roomCode)
+        }
         const present = new Set(
           snap.seats.map((s) => s.peerId).filter((id): id is string => id !== null),
         )
@@ -761,6 +801,9 @@ export function App() {
         const timerId = window.setTimeout(() => setMigrationNotice(null), 4000)
         reactionTimers.current.push(timerId)
       },
+      onClock: (payload) => tableClockRef.current?.receive(payload),
+      onTimeRequest: (player) => tableClockRef.current?.extend(player),
+      onPeerReturned: (player) => tableClockRef.current?.welcomeBack(player),
       onEvents: (events, prevGame, nextGame) => {
         setMatchStats((prev) => recordMatchEvents(prev, events))
         if (prevGame) {
@@ -813,6 +856,8 @@ export function App() {
   const handleModeChange = useCallback(
     (nextMode: LobbyMode) => {
       if (nextMode === 'local' && p2pRef.current) {
+        const code = parseRoomCodeFromSearch(window.location.search)
+        if (code) forgetSeat(code)
         p2pRef.current.leaveRoom()
         syncRoomQuery(null)
       }
@@ -831,9 +876,16 @@ export function App() {
       setChatUnread(0)
       clearLoungeState()
       client.setBotConfig(seats)
-      client.setLobbyRules(modeId, settings, boardId)
+      // Without a limit one absent player stops the room; the host may still turn it off.
+      const rules =
+        settings.turnTimerSeconds === 0
+          ? { ...settings, turnTimerSeconds: ROOM_TURN_SECONDS }
+          : settings
+      if (rules !== settings) setSettings(rules)
+      client.setLobbyRules(modeId, rules, boardId)
       void client.createRoom(name).then((code) => {
         syncRoomQuery(code)
+        rememberSeat(code, name)
       })
     },
     [ensureP2pClient, seats, modeId, settings, boardId, clearLoungeState],
@@ -846,13 +898,26 @@ export function App() {
       setChatUnread(0)
       clearLoungeState()
       void client.joinRoom(name, code).then((ok) => {
-        if (ok) syncRoomQuery(code)
+        if (!ok) return
+        syncRoomQuery(code)
+        rememberSeat(code, name)
       })
     },
     [ensureP2pClient, clearLoungeState],
   )
 
+  // A reloaded tab goes straight back to its seat.
+  const rejoinedRef = useRef(false)
+  useEffect(() => {
+    if (rejoinedRef.current || !initialRoomCode) return
+    rejoinedRef.current = true
+    const name = savedSeatName(initialRoomCode)
+    if (name !== null) handleJoinRoom(name, initialRoomCode)
+  }, [initialRoomCode, handleJoinRoom])
+
   const handleLeaveRoom = useCallback(() => {
+    const code = parseRoomCodeFromSearch(window.location.search)
+    if (code) forgetSeat(code)
     p2pRef.current?.leaveRoom()
     syncRoomQuery(null)
     setGame(null)
@@ -1040,7 +1105,14 @@ export function App() {
       }
       const current = gameRef.current
       if (!current) return
-      const step = applyCommand(current, cmd)
+      let step: Step
+      try {
+        step = applyCommand(current, cmd)
+      } catch (err) {
+        // A faster bid, bot or clock changed the table between the click and now.
+        if (err instanceof IllegalMoveError) return
+        throw err
+      }
       gameRef.current = step.game
       setGame(step.game)
       setMatchStats((prev) => recordMatchEvents(prev, step.events))
@@ -1097,15 +1169,22 @@ export function App() {
 
   const handleBackToLobby = useCallback(() => {
     if (p2pRoomActiveRef.current && p2pRef.current) {
+      // A guest cannot end the match for everyone: mid-game, going back means leaving the room.
+      if (!isHostRef.current && game?.state.winner === null) {
+        handleLeaveRoom()
+        return
+      }
       p2pRef.current.returnToLobby()
     }
     gameRef.current = null
     setGame(null)
     clearLoungeState()
     resetMatchUiState()
-  }, [resetMatchUiState, clearLoungeState])
+  }, [game, handleLeaveRoom, resetMatchUiState, clearLoungeState])
 
+  const leavesRoom = isOnline && !p2pSnap?.isHost && game?.state.winner === null
   const isChoreographing = stagedGame !== null
+  const cutOff = isOnline && p2pSnap !== null && isCutOff(p2pSnap)
   const viewGame = stagedGame ?? game
   const choreoBusyLabel =
     choreoBusyKind === 'dice'
@@ -1115,6 +1194,46 @@ export function App() {
         : choreoBusyKind === 'card'
           ? t(lang, 'action.peelingCard')
           : null
+
+  const botDifficulty = (players: Game['state']['players'], id: PlayerId): BotDifficulty => {
+    if (!isOnline) return seats[id]?.difficulty ?? 'normal'
+    const nthBot = players.slice(0, id).filter((p) => p.isBot).length
+    return seats.filter((s) => s.kind === 'bot')[nthBot]?.difficulty ?? 'normal'
+  }
+  const botDifficultyRef = useRef(botDifficulty)
+  botDifficultyRef.current = botDifficulty
+
+  // Live auctions: one countdown per price, kept by the host (or by this screen when offline).
+  const keepsTime = !isOnline || Boolean(p2pSnap?.isHost)
+  const auctionSeconds = game?.state.settings.auctionSeconds ?? 0
+  const floorKey = game && !isChoreographing ? auctionClockKey(game) : null
+  useEffect(() => {
+    if (floorKey === null || !keepsTime) return
+    const timer = window.setTimeout(
+      () => {
+        const hammer = gameRef.current && hammerFor(gameRef.current)
+        if (hammer) runCommand(hammer)
+      },
+      auctionSeconds * 1000 + HAMMER_GRACE_MS,
+    )
+    return () => window.clearTimeout(timer)
+  }, [floorKey, keepsTime, auctionSeconds, runCommand])
+  useEffect(() => {
+    if (!game || floorKey === null || !keepsTime) return
+    const plan = planBotBid(
+      game,
+      (id) => botDifficultyRef.current(game.state.players, id),
+      auctionSeconds,
+    )
+    if (!plan) return
+    const timer = window.setTimeout(() => runCommand(plan.command), plan.delayMs)
+    return () => window.clearTimeout(timer)
+  }, [game, floorKey, keepsTime, auctionSeconds, runCommand])
+  useEffect(() => {
+    if (!liveSale) return
+    const timer = window.setTimeout(() => setLiveSale(null), SALE_HOLD_MS)
+    return () => window.clearTimeout(timer)
+  }, [liveSale])
 
   // Drive bot turns automatically (only locally or on the P2P host).
   useEffect(() => {
@@ -1126,11 +1245,7 @@ export function App() {
     const player = game.state.players[actor]
     if (!player?.isBot) return
 
-    const botConfigs = seats.filter((s) => s.kind === 'bot')
-    const botIdx = game.state.players.slice(0, actor).filter((p) => p.isBot).length
-    const difficulty: BotDifficulty = isOnline
-      ? (botConfigs[botIdx]?.difficulty ?? 'normal')
-      : (seats[actor]?.difficulty ?? 'normal')
+    const difficulty = botDifficultyRef.current(game.state.players, actor)
 
     let cancelled = false
     const timer = window.setTimeout(() => {
@@ -1144,10 +1259,10 @@ export function App() {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [game, seats, isChoreographing, activeCard, isOnline, p2pSnap?.isHost, runCommand])
+  }, [game, isChoreographing, activeCard, isOnline, p2pSnap?.isHost, runCommand])
 
   const activeHuman = useMemo(() => {
-    if (!game || isChoreographing) return null
+    if (!game || isChoreographing || cutOff) return null
     const auction = openAuction(game)
     if (auction) {
       const pendingHuman = auction.eligible.find(
@@ -1158,7 +1273,7 @@ export function App() {
     const actor = nextActor(game)
     if (actor !== null && humanIds.has(actor)) return actor
     return null
-  }, [game, isChoreographing, humanIds])
+  }, [game, isChoreographing, humanIds, cutOff])
 
   const legal = useMemo(() => {
     if (!game || activeHuman === null) return []
@@ -1220,62 +1335,54 @@ export function App() {
     return p?.kind === 'buyout' ? p : null
   }, [viewGame, activeHuman, isChoreographing])
 
-  // Per-turn countdown timer (enforced locally or by the P2P host). Only a new decision refills it;
-  // everything the callback needs is read live, so opening a card or switching language costs nothing.
-  const turnTimerSeconds = game?.state.settings.turnTimerSeconds ?? 0
-  const turnClockKey =
-    game && game.state.winner === null ? `${game.state.epoch}:${game.state.seq}` : null
-  const turnClockRef = useRef<TurnClock | null>(null)
-  const turnLive = {
+  const liveAuction = game ? openLiveAuction(game) : null
+
+  // One clock per turn, kept by the host (or this screen offline) and shown to everyone.
+  const handleTimeout = useCallback(() => {
+    bannerSeq.current += 1
+    setBanner({
+      id: `timeout-${bannerSeq.current}`,
+      icon: 'info',
+      text: t(langRef.current, 'hud.timeoutAuto'),
+    })
+  }, [])
+  const tableClock = useTableClock({
     game,
-    canEnforce: !isOnline || Boolean(p2pSnap?.isHost),
+    gameRef,
+    keepsTime,
+    isOnline,
     // Online, an open card must not hold up the room; the throw and the walk pause it for everyone.
     paused: isOnline
       ? choreoBusyKind === 'dice' || choreoBusyKind === 'move'
       : isChoreographing || activeCard !== null,
+    clientRef: p2pRef,
     runCommand,
-  }
-  const turnLiveRef = useRef(turnLive)
-  turnLiveRef.current = turnLive
+    onTimeout: handleTimeout,
+  })
+  tableClockRef.current = tableClock
+  const handleMoreTime = useCallback(
+    (by: PlayerId) => {
+      if (isOnline) p2pRef.current?.requestTime()
+      else tableClock.extend(by)
+    },
+    [isOnline, tableClock.extend],
+  )
+  const clockLeft = tableClock.view?.clock
+  const turnSecondsLeft =
+    clockLeft && clockLeft.kind !== 'hold' ? Math.ceil(clockLeft.left / 1000) : null
+  const handleRetryConnection = useCallback(() => p2pRef.current?.retryConnection(), [])
   useEffect(() => {
-    if (turnClockKey === null || turnTimerSeconds <= 0) {
-      turnClockRef.current = null
-      setTurnSecondsLeft(null)
-      return
+    window.addEventListener('online', handleRetryConnection)
+    return () => window.removeEventListener('online', handleRetryConnection)
+  }, [handleRetryConnection])
+  const seatPresence = useMemo(() => {
+    const map = new Map<PlayerId, SeatPresence>()
+    for (const s of isOnline ? (p2pSnap?.seats ?? []) : []) {
+      if (s.isBot && s.peerId !== null && s.playerId !== null) map.set(s.playerId, 'bot')
     }
-    const armed = armTurnClock(turnClockRef.current, turnClockKey, turnTimerSeconds)
-    turnClockRef.current = armed
-    setTurnSecondsLeft(armed.left)
-    const interval = window.setInterval(() => {
-      const live = turnLiveRef.current
-      const clock = tickTurnClock(turnClockRef.current ?? armed, live.paused)
-      turnClockRef.current = clock
-      setTurnSecondsLeft(clock.left)
-      if (clock.left > 0) return
-      window.clearInterval(interval)
-      if (!live.canEnforce || !live.game) return
-      const auction = openAuction(live.game)
-      if (auction) {
-        const missing = auction.eligible.find((id) => auction.responses[id] === undefined)
-        if (missing !== undefined) live.runCommand({ type: 'pass', player: missing })
-        return
-      }
-      const actor = nextActor(live.game)
-      if (actor === null) return
-      const actorPlayer = live.game.state.players[actor]
-      if (!actorPlayer || actorPlayer.isBot) return
-      const fallback = timeoutCommandFor(live.game, actor)
-      if (fallback) {
-        setBanner({
-          id: `timeout-${turnClockKey}`,
-          icon: 'info',
-          text: t(langRef.current, 'hud.timeoutAuto'),
-        })
-        live.runCommand(fallback, fallback.type === 'roll' ? { rollPower: 0.6 } : undefined)
-      }
-    }, 1000)
-    return () => window.clearInterval(interval)
-  }, [turnClockKey, turnTimerSeconds])
+    for (const a of tableClock.view?.away ?? []) map.set(a.player, Math.ceil(a.left / 1000))
+    return map
+  }, [isOnline, p2pSnap?.seats, tableClock.view])
 
   // Auto-dismiss an unclosed card reveal modal if the turn index advances outside choreography.
   const turnIndex = game?.state.turn.index ?? -1
@@ -1307,16 +1414,6 @@ export function App() {
     }
     prevActiveHumanRef.current = activeHuman
   }, [game, isOnline, activeHuman, lang, muted])
-
-  const { leftPlayers, rightPlayers } = useMemo(() => {
-    if (!viewGame) return { leftPlayers: [], rightPlayers: [] }
-    const all = viewGame.state.players
-    const split = Math.ceil(all.length / 2)
-    return {
-      leftPlayers: all.slice(0, split),
-      rightPlayers: all.slice(split),
-    }
-  }, [viewGame])
 
   const lobbyTable = useMemo(
     () => previewGame(seats, settings, modeId, boardId),
@@ -1390,168 +1487,123 @@ export function App() {
             onSelectTile={setSelectedTile}
             onDiceThrow={handleDiceThrow}
             onFlatBoard={handleFlatBoard}
+            onSlowGraphics={setGraphicsNotice}
+            force3d={force3d}
           />
         </Suspense>
       </div>
 
-      {/* Top compact pill header */}
-      <header className="pointer-events-none fixed inset-x-0 top-0 z-30 px-2.5 pt-2.5 sm:px-4">
-        <div className="pointer-events-auto mx-auto flex h-11 max-w-[1380px] flex-nowrap items-center justify-between gap-2 rounded-2xl border border-line bg-paper/95 px-2.5 shadow-sm backdrop-blur-sm sm:px-4">
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              className={`h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-coral text-white ${
-                game ? 'hidden sm:inline-flex' : 'inline-flex'
-              }`}
+      {/* Left: which table this is. Right: what you can open. Turn actions stay at the bottom. */}
+      <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-2.5 sm:px-4">
+        <div className="hud-cluster gap-2.5 px-3">
+          <span
+            className={`inline-flex items-center gap-2 ${game && isOnline ? 'max-sm:hidden' : ''}`}
+          >
+            <UiIcon name="dice" className="h-5 w-5 text-coral" />
+            <span className="font-display text-base font-extrabold text-ink">Antitrust</span>
+          </span>
+          {game && isOnline && p2pSnap?.roomCode && (
+            <button
+              type="button"
+              onClick={() => void handleCopyHeaderInvite()}
+              className="tnum inline-flex h-8 items-center gap-1.5 rounded-lg bg-gold-bright px-2.5 text-sm font-extrabold text-ink"
+              title={t(lang, 'p2p.copyInvite')}
             >
-              <UiIcon name="dice" className="h-4 w-4" />
+              #{p2pSnap.roomCode}
+              <UiIcon name={copiedCode ? 'check' : 'copy'} className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {viewGame && viewGame.state.settings.turnLimit > 0 && (
+            <span className="tnum text-sm font-semibold text-ink-soft max-sm:hidden">
+              {t(lang, 'hud.turnProgress', {
+                current: Math.min(viewGame.state.turn.index + 1, viewGame.state.settings.turnLimit),
+                max: viewGame.state.settings.turnLimit,
+              })}
             </span>
-            <span
-              className={`font-display text-base font-extrabold tracking-wide text-ink ${
-                game ? 'hidden lg:inline' : 'inline'
-              }`}
-            >
-              Antitrust
-            </span>
-            {isOnline && p2pSnap?.roomCode && (
-              <button
-                type="button"
-                onClick={() => void handleCopyHeaderInvite()}
-                className={`tnum items-center gap-1 rounded-full border border-ink/40 bg-gold-bright/70 px-2 py-0.5 text-[11px] font-extrabold tracking-wider text-ink hover:bg-gold-bright ${
-                  game ? 'hidden sm:inline-flex' : 'inline-flex'
-                }`}
-                title={t(lang, 'p2p.copyInvite')}
-              >
-                <UiIcon name={copiedCode ? 'check' : 'copy'} className="h-3 w-3" />
-                <span>#{p2pSnap.roomCode}</span>
-              </button>
-            )}
-            {!game && !isOnline && (
-              <span className="hidden text-xs font-medium text-ink-soft md:inline">
-                {t(lang, 'app.tagline')}
-              </span>
-            )}
-          </div>
+          )}
+        </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            {isOnline && (
-              <button
-                type="button"
-                aria-label={t(lang, 'chat.open')}
-                onClick={handleOpenChat}
-                className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 whitespace-nowrap px-2 py-1 text-xs sm:px-2.5"
-              >
-                <UiIcon name="chat" className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t(lang, 'chat.open')}</span>
-                {chatUnread > 0 && (
-                  <span className="tnum rounded-full bg-coral px-1.5 py-[1px] text-[10px] font-extrabold text-white">
-                    {chatUnread}
-                  </span>
-                )}
-              </button>
-            )}
-            {game && (
-              <SceneSwitcher
-                environment={environment}
-                lang={lang}
-                muted={muted}
-                onChange={handleEnvironmentChange}
-              />
-            )}
-            {game && (
-              <button
-                type="button"
-                aria-label={t(lang, 'rules.open')}
-                onClick={() => setRulesOpen(true)}
-                className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 whitespace-nowrap px-2 py-1 text-xs sm:px-2.5"
-              >
-                <UiIcon name="sliders" className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t(lang, 'rules.open')}</span>
-                {countCustomizedRules(game.state.settings) > 0 && (
-                  <span className="tnum rounded-full bg-gold-bright px-1.5 py-[1px] text-[10px] font-extrabold text-ink">
-                    {countCustomizedRules(game.state.settings)}
-                  </span>
-                )}
-              </button>
-            )}
-            {game && (
+        <div className="hud-cluster gap-0.5 px-1">
+          {game && isOnline && (
+            <button
+              type="button"
+              aria-label={t(lang, 'chat.open')}
+              onClick={handleOpenChat}
+              className="hud-button"
+            >
+              <UiIcon name="chat" className="h-4 w-4" />
+              <span className="max-sm:hidden">{t(lang, 'chat.open')}</span>
+              {chatUnread > 0 && (
+                <span className="tnum rounded-full bg-coral px-1.5 text-[11px] font-extrabold text-white">
+                  {chatUnread}
+                </span>
+              )}
+            </button>
+          )}
+          {game ? (
+            <>
               <button
                 type="button"
                 aria-label={t(lang, 'history.open')}
                 onClick={() => setHistoryOpen(true)}
-                className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 whitespace-nowrap px-2 py-1 text-xs sm:px-2.5"
+                className="hud-button"
               >
-                <UiIcon name="history" className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t(lang, 'history.open')}</span>
-                {logs.length > 0 && (
-                  <span className="tnum rounded-full bg-felt px-1.5 py-[1px] text-[10px] font-extrabold text-paper">
-                    {logs.length}
-                  </span>
-                )}
+                <UiIcon name="history" className="h-4 w-4" />
+                <span className="max-sm:hidden">{t(lang, 'history.open')}</span>
               </button>
-            )}
-            {viewGame && viewGame.state.settings.turnLimit > 0 && (
-              <span className="tnum hidden items-center rounded-full border border-ink/30 bg-paper-warm px-2 py-0.5 text-[11px] font-extrabold text-ink md:inline-flex">
-                {t(lang, 'hud.turnProgress', {
-                  current: Math.min(
-                    viewGame.state.turn.index + 1,
-                    viewGame.state.settings.turnLimit,
-                  ),
-                  max: viewGame.state.settings.turnLimit,
-                })}
-              </span>
-            )}
-            {viewGame && turnSecondsLeft !== null && viewGame.state.winner === null && (
-              <span
-                className={`tnum hidden items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[11px] font-extrabold sm:inline-flex ${
-                  turnSecondsLeft <= 10 ? 'bg-debt text-white' : 'bg-gold-bright/80 text-ink'
-                }`}
-              >
-                <UiIcon name="clock" className="h-3 w-3" />
-                {t(lang, 'hud.timerSeconds', { s: turnSecondsLeft })}
-              </span>
-            )}
-            {game && (
+              <GameMenu
+                lang={lang}
+                environment={environment}
+                muted={muted}
+                ambienceOn={ambienceOn}
+                customRules={countCustomizedRules(game.state.settings)}
+                leaveLabel={t(lang, leavesRoom ? 'p2p.leaveRoom' : 'gameover.back')}
+                onEnvironmentChange={handleEnvironmentChange}
+                onToggleMuted={() => setMuted((m) => !m)}
+                onToggleAmbience={() => setAmbienceOn((a) => !a)}
+                onToggleLang={() => setLang((l) => nextLang(l))}
+                onOpenRules={() => setRulesOpen(true)}
+                onOpenGraphicsHelp={() => setGraphicsNotice('help')}
+                onLeave={handleBackToLobby}
+              />
+            </>
+          ) : (
+            <>
               <button
                 type="button"
-                aria-label={t(lang, ambienceOn ? 'hud.ambienceOn' : 'hud.ambienceOff')}
-                title={t(lang, ambienceOn ? 'hud.ambienceOn' : 'hud.ambienceOff')}
-                onClick={() => setAmbienceOn((a) => !a)}
-                className={`btn-tactile inline-flex items-center justify-center px-2 py-1 text-xs ${
-                  ambienceOn ? 'btn-tactile-felt' : 'btn-tactile-neutral'
-                }`}
+                onClick={() => setMuted((m) => !m)}
+                className="hud-button"
+                aria-label={t(lang, muted ? 'app.unmute' : 'app.mute')}
+                title={t(lang, muted ? 'app.unmute' : 'app.mute')}
               >
-                <UiIcon name="music" className="h-3.5 w-3.5" />
+                <UiIcon name={muted ? 'volumeOff' : 'volumeOn'} className="h-4 w-4" />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setMuted((m) => !m)}
-              className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 whitespace-nowrap px-2 py-1 text-xs sm:px-2.5"
-              aria-label={t(lang, muted ? 'app.unmute' : 'app.mute')}
-            >
-              <UiIcon name={muted ? 'volumeOff' : 'volumeOn'} className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{t(lang, muted ? 'app.unmute' : 'app.mute')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setLang((l) => nextLang(l))}
-              className="btn-tactile btn-tactile-neutral inline-flex items-center gap-1 whitespace-nowrap px-2 py-1 text-xs sm:px-2.5"
-            >
-              <UiIcon name="globe" className="h-3.5 w-3.5" />
-              <span>{lang.toUpperCase()}</span>
-            </button>
-            {game && (
               <button
                 type="button"
-                onClick={handleBackToLobby}
-                className="btn-tactile btn-tactile-neutral whitespace-nowrap px-2 py-1 text-[11px] sm:px-2.5 sm:text-xs"
+                onClick={() => setLang((l) => nextLang(l))}
+                className="hud-button"
+                aria-label={t(lang, 'menu.language')}
               >
-                {t(lang, 'gameover.back')}
+                <UiIcon name="globe" className="h-4 w-4" />
+                <span>{lang.toUpperCase()}</span>
               </button>
-            )}
-          </div>
+            </>
+          )}
         </div>
       </header>
+
+      {graphicsNotice && (
+        <GraphicsNotice
+          reason={graphicsNotice}
+          lang={lang}
+          force3d={force3d}
+          onForce3d={() => {
+            setForce3d(true)
+            setGraphicsNotice(null)
+          }}
+          onClose={() => setGraphicsNotice(null)}
+        />
+      )}
 
       {/* Lobby View */}
       {lobby.mounted && (
@@ -1597,11 +1649,20 @@ export function App() {
         </main>
       )}
 
+      {game && isOnline && p2pSnap && game.state.winner === null && (
+        <ConnectionNotice
+          snap={p2pSnap}
+          lang={lang}
+          onRetry={handleRetryConnection}
+          onLeave={handleLeaveRoom}
+        />
+      )}
+
       {/* Floating Active-Game HUD overlays (click-through to 3D canvas outside cards) */}
       {viewGame && (
         <>
-          {/* Mobile horizontal seat strip */}
-          <div className="hud-down pointer-events-none fixed inset-x-0 top-16 z-20 px-3 lg:hidden">
+          {/* Everyone in turn order: a strip on phones, one list on the left of wide screens. */}
+          <div className="hud-down pointer-events-none fixed inset-x-0 top-[62px] z-20 px-2.5 lg:hidden">
             <div className="pointer-events-auto">
               <TableSeats
                 game={viewGame}
@@ -1611,6 +1672,7 @@ export function App() {
                 hostPlayerId={isOnline ? (p2pSnap?.hostPlayerId ?? null) : null}
                 reactions={reactions}
                 cashDeltas={cashDeltas}
+                presence={seatPresence}
                 layout="strip"
                 canTradeWith={canQuickTradeWith}
                 onQuickTrade={handleQuickTrade}
@@ -1618,37 +1680,17 @@ export function App() {
               />
             </div>
           </div>
-
-          {/* Desktop left seat rail */}
-          <aside className="hud-left pointer-events-none fixed top-16 left-4 z-20 hidden max-h-[calc(100dvh-96px)] w-[216px] overflow-y-auto pr-0.5 lg:block">
-            <div className="pointer-events-auto pt-1 pb-2">
+          <aside className="hud-left pointer-events-none fixed top-10 left-4 z-20 hidden max-h-[calc(100dvh-56px)] w-[232px] overflow-y-auto pt-7 lg:block">
+            <div className="pointer-events-auto">
               <TableSeats
                 game={viewGame}
-                players={leftPlayers}
+                players={viewGame.state.players}
                 lang={lang}
                 humanIds={humanIds}
                 hostPlayerId={isOnline ? (p2pSnap?.hostPlayerId ?? null) : null}
                 reactions={reactions}
                 cashDeltas={cashDeltas}
-                layout="rail"
-                canTradeWith={canQuickTradeWith}
-                onQuickTrade={handleQuickTrade}
-                onInspectPlayer={setInspectedPlayer}
-              />
-            </div>
-          </aside>
-
-          {/* Desktop right seat rail */}
-          <aside className="hud-right pointer-events-none fixed top-16 right-4 z-20 hidden max-h-[calc(100dvh-260px)] w-[216px] overflow-y-auto pl-0.5 lg:block">
-            <div className="pointer-events-auto pt-1 pb-2">
-              <TableSeats
-                game={viewGame}
-                players={rightPlayers}
-                lang={lang}
-                humanIds={humanIds}
-                hostPlayerId={isOnline ? (p2pSnap?.hostPlayerId ?? null) : null}
-                reactions={reactions}
-                cashDeltas={cashDeltas}
+                presence={seatPresence}
                 layout="rail"
                 canTradeWith={canQuickTradeWith}
                 onQuickTrade={handleQuickTrade}
@@ -1665,30 +1707,15 @@ export function App() {
               </div>
             )}
 
-            {isOnline && p2pSnap && !p2pSnap.isHost && !p2pSnap.hostPresent && (
-              <div className="pointer-events-auto flex items-center gap-2 rounded-full border-2 border-debt-dark bg-paper px-3 py-1 text-xs font-bold text-debt shadow-sm">
-                <span>{t(lang, 'p2p.hostDisconnected')}</span>
-                <button
-                  type="button"
-                  onClick={handleLeaveRoom}
-                  className="btn-tactile btn-tactile-danger px-2 py-0.5 text-[11px]"
-                >
-                  {t(lang, 'p2p.leaveRoom')}
-                </button>
-              </div>
-            )}
+            <TurnClockPill
+              view={tableClock.view}
+              players={viewGame.state.players}
+              humanIds={humanIds}
+              lang={lang}
+              onMoreTime={handleMoreTime}
+            />
 
             <div className="flex flex-wrap items-center justify-center gap-1.5">
-              {turnSecondsLeft !== null && viewGame.state.winner === null && (
-                <span
-                  className={`tnum pointer-events-auto inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[11px] font-extrabold shadow-sm sm:hidden ${
-                    turnSecondsLeft <= 10 ? 'bg-debt text-white' : 'bg-gold-bright text-ink'
-                  }`}
-                >
-                  <UiIcon name="clock" className="h-3 w-3" />
-                  {t(lang, 'hud.timerSeconds', { s: turnSecondsLeft })}
-                </span>
-              )}
               <div
                 key={banner?.id ?? 'empty'}
                 className="banner-in pointer-events-auto flex max-w-[440px] items-center gap-2 rounded-full border border-line bg-paper/95 px-3 py-1 text-xs font-semibold text-ink shadow-sm"
@@ -1916,6 +1943,20 @@ export function App() {
           auction={activeAuction}
           player={auctionViewer}
           lang={lang}
+          onCommand={runCommand}
+        />
+      )}
+
+      {game && ((liveAuction && !isChoreographing) || liveSale) && (
+        <LiveAuctionFloor
+          key={(liveAuction ?? liveSale?.auction)?.id}
+          game={game}
+          auction={(liveAuction ?? liveSale?.auction) as LiveAuction}
+          sale={liveAuction ? null : liveSale}
+          locals={humanIds}
+          seconds={auctionSeconds}
+          lang={lang}
+          muted={muted}
           onCommand={runCommand}
         />
       )}

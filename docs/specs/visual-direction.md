@@ -27,20 +27,41 @@ The world is a Vietnamese street corner: enamel house-number plates, a red lacqu
 - **Controls**: solid enamel buttons that press down on `:active`. One primary button at a time.
 - **No emoji icons**: use the inline SVG set.
 
+## Layout
+
+Each part of the screen answers one question, and the red button is the only red control.
+
+| Where        | Question it answers         | What goes there                                                          |
+| ------------ | --------------------------- | ------------------------------------------------------------------------ |
+| Left         | Who is playing, whose turn? | One list in turn order, one line per player, deeds as small colour chips |
+| Bottom       | What can I do now?          | Latest event, the deed being decided, actions                            |
+| Top right    | What else can I open?       | Chat, log and one menu for scene, sound, language, rules and leaving     |
+| Bottom right | How do I see the table?     | One column of camera controls; on phones it sits under the player strip  |
+| Lobby        | What am I about to play?    | Seats, board, mode, scene; one line per seat; fine-tuning stays folded   |
+
+Settings never sit next to turn actions. Lists use dividers, not a card per row.
+
+## Performance
+
+- Without a graphics card (software WebGL) the match starts on the 2D board and a reminder explains how to turn on hardware acceleration. The player can still insist on 3D.
+- `renderQuality.ts` lowers quality while the median frame is slower than 22 ms: shadows refresh less often first, then resolution drops, never below 70%. It never climbs back, so the picture cannot flicker.
+
 ## Motion Plan
 
 One continuous table: the 3D canvas never unmounts, so lobby and match are the same place.
 
-| Moment            | What happens                                                                                  |
-| ----------------- | --------------------------------------------------------------------------------------------- |
-| Lobby to match    | Dock slides away, camera swings to the seat, pawns drop onto Start one by one, HUD slides in  |
-| Turn start        | A street sign swings in, and clears at once when the player acts                              |
-| Dice              | Rigid-body throw recorded up front and ending on the engine's values; total pops when settled |
-| Move              | Pawn hops with squash and stretch, tiles dip under it, camera follows                         |
-| Landing on a deed | Deed slides in above the action bar while the tile stays in view                              |
-| Luck / Market     | Card travels from its own deck to the hand; tap, drag or Space opens it                       |
-| Money             | Coins fly between players and a signed amount floats up                                       |
-| Reduced motion    | No camera swings or card travel; results appear in place                                      |
+| Moment            | What happens                                                                                         |
+| ----------------- | ---------------------------------------------------------------------------------------------------- |
+| Lobby to match    | Dock slides away, camera swings to the seat, pawns drop onto Start one by one, HUD slides in         |
+| Turn start        | A street sign swings in, and clears at once when the player acts                                     |
+| Turn passes       | One blue plate slides down the player list to whoever plays next                                     |
+| Dice              | Rigid-body throw recorded up front and ending on the engine's values; total pops when settled        |
+| Move              | Pawn hops with squash and stretch, tiles dip under it, camera follows                                |
+| Landing on a deed | Deed slides in above the action bar while the tile stays in view                                     |
+| Luck / Market     | Card travels from its own deck to the hand; tap, drag or Space opens it                              |
+| Live auction      | Time is an incense stick that burns down; every bid lights a new one, and the sale is stamped in red |
+| Money             | Coins fly between players and a signed amount floats up                                              |
+| Reduced motion    | No camera swings or card travel; results appear in place                                             |
 
 The event log never reveals a dice result before the dice stop.
 

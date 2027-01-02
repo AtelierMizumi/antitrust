@@ -4,7 +4,7 @@
 
 **Play live:** [https://antitrust.minhthuan.dev](https://antitrust.minhthuan.dev)
 
-Antitrust is a deterministic multiplayer property-trading board game for **2–30 players** that runs right in your browser — no downloads, no sign-ups, and no authoritative server storing your match. Pull up a chair around a sunlit 3D tabletop in **Hồ Hoàn Kiếm Park**, switch mid-match to an **Old Quarter Café** at night or a **Red River Rooftop** at sunset, shake physical 3D dice, peel cards to reveal them, bid in sealed auctions, and trade deeds with friends or smart bots.
+Antitrust is a deterministic multiplayer property-trading board game for **2–30 players** that runs right in your browser — no downloads, no sign-ups, and no authoritative server storing your match. Pull up a chair around a sunlit 3D tabletop in **Hồ Hoàn Kiếm Park**, switch mid-match to an **Old Quarter Café** at night or a **Red River Rooftop** at sunset, shake physical 3D dice, peel cards to reveal them, bid in sealed or live auctions, and trade deeds with friends or smart bots.
 
 ## Features (v1.2.0)
 
@@ -13,7 +13,7 @@ Antitrust is a deterministic multiplayer property-trading board game for **2–3
 - **Original synthesized sound**: Every event sound and scene ambience is generated in code with Web Audio, with no samples. Each pawn step plays a t'rưng note, and each scene has its own scale and reverb. Effects and ambience can be muted separately.
 - **Boards, modes & custom rules**: Three boards (Hà Nội, Sài Gòn, and a 24-tile mini board), four presets (Classic, Quick Match, House Rules, Hardcore), and a rules customizer synced live to everyone in the lobby ([custom-rules-v2.md](./docs/specs/custom-rules-v2.md)).
 - **Anti-stall pacing**: Configurable online turn timer (`Tắt`/`30s`/`45s`/`60s`) with safe deterministic fallback, and inline quick actions (`Xây`/`Bán nhà`/`Cầm cố`/`Chuộc lại`/`Gạ đổi ô này`) right inside the 3D tile popover.
-- **Pure deterministic rules engine (`@antitrust/engine`)**: Supports 2–30 players with seeded xoshiro128\*\* PRNG, exact integer money conservation (`sum(cash) + pot + bank === 0`), sealed-bid auctions, even building, mortgages, jail, and **player-to-player trading with counter-offers** (`proposeTrade` / `counterTrade` / `acceptTrade` / `rejectTrade` / `cancelTrade`).
+- **Pure deterministic rules engine (`@antitrust/engine`)**: Supports 2–30 players with seeded xoshiro128\*\* PRNG, exact integer money conservation (`sum(cash) + pot + bank === 0`), sealed-bid or live auctions, even building, mortgages, jail, and **player-to-player trading with counter-offers** (`proposeTrade` / `counterTrade` / `acceptTrade` / `rejectTrade` / `cancelTrade`).
 - **Smart bots (`@antitrust/bots`)**: `easy`, `normal`, and `hard` policies with color-group ROI valuation, 2d6 threat-based cash reserves, sealed auction bidding, smart debt liquidation, and **trade negotiation**.
 - **Serverless P2P multiplayer with Host Migration (`@antitrust/net` + `@antitrust/edge`)**: Create a room and share `?room=CODE` — peers connect directly via WebRTC star DataChannels with replica hash verification, desync self-healing, automatic host migration on disconnect (`RoomSignalingDO` + `P2pRoomClient`), seats protected by a per-tab secret, rate-limited chat & reactions, and a Cloudflare Worker + Durable Object signaling relay that never stores game state.
 
@@ -75,6 +75,7 @@ See [docs/deploy-cloudflare.md](./docs/deploy-cloudflare.md) for TURN/CORS secre
    git tag -a v1.x.y -m "Release v1.x.y — <summary>"
    git push origin v1.x.y
    ```
+
 3. The `Deploy` workflow validates, deploys to Cloudflare, and creates the GitHub Release.
 
 ## Roadmap

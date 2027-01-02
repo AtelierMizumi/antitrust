@@ -3,6 +3,7 @@ export {
   createGame,
   type Game,
   IllegalMoveError,
+  LIVE_BID_STEPS,
   legalMoves,
   playerNetWorth,
   reseedAfterMigration,
